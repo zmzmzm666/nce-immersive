@@ -245,9 +245,17 @@
   <section id="translationsView" class="module-view hidden">
     <div class="module-header">
       <h2>📝 我的回译练习</h2>
-      <span class="module-subtitle" id="translationCount"></span>
+      <div class="module-tabs" role="tablist">
+        <button type="button" class="module-tab active" data-trans-tab="exercises">📝 回译练习</button>
+        <button type="button" class="module-tab" data-trans-tab="summaries">🤖 AI 总结</button>
+      </div>
+      <div class="module-header-right">
+        <span class="module-subtitle" id="translationCount"></span>
+        <button id="aiSummaryBtn" class="primary-btn small" type="button">🤖 AI总结</button>
+      </div>
     </div>
     <div id="translationList" class="translation-list"></div>
+    <div id="summaryList" class="translation-list hidden"></div>
   </section>
 
   <!-- ============ 回译详情视图 ============ -->
@@ -374,6 +382,22 @@
     <div class="confirm-actions">
       <button id="confirmCancelBtn" class="nav-btn" type="button">取消</button>
       <button id="confirmOkBtn" class="danger-btn" type="button">删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= AI 总结弹窗 ======================= -->
+<div id="aiSummaryModal" class="support-modal" aria-hidden="true" role="dialog" aria-labelledby="aiSummaryTitle">
+  <div class="support-modal-card summary-card">
+    <div class="summary-card-head">
+      <h3 id="aiSummaryTitle">🤖 AI 总结</h3>
+      <button id="aiSummaryCopyBtn" class="nav-btn small" type="button">📋 复制</button>
+    </div>
+    <div id="aiSummaryContent" class="summary-content">
+      <p class="placeholder">正在生成总结...</p>
+    </div>
+    <div class="summary-card-foot">
+      <button id="aiSummaryCloseBtn" class="nav-btn" type="button">关闭</button>
     </div>
   </div>
 </div>

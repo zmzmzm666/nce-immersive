@@ -13,6 +13,7 @@ const LOCAL_KEYS = {
   profile: 'nce.local.profile',
   vocabulary: 'nce.local.vocabulary',
   translations: 'nce.local.translations',
+  summaries: 'nce.local.summaries',
 };
 
 const LOCAL_USER_ID = 'local-user';
@@ -125,6 +126,7 @@ export class DataService {
       writeLocalJSON(LOCAL_KEYS.profile, profile);
       writeLocalJSON(LOCAL_KEYS.vocabulary, []);
       writeLocalJSON(LOCAL_KEYS.translations, []);
+      writeLocalJSON(LOCAL_KEYS.summaries, []);
       this.user = { id: LOCAL_USER_ID, email, username: profile.username };
       writeLocalJSON(LOCAL_KEYS.session, { email, username: profile.username });
       return { user: this.user };
@@ -238,6 +240,7 @@ export class DataService {
     writeLocalJSON(LOCAL_KEYS.session, session);
     writeLocalJSON(LOCAL_KEYS.vocabulary, readLocalJSON(LOCAL_KEYS.vocabulary, []));
     writeLocalJSON(LOCAL_KEYS.translations, readLocalJSON(LOCAL_KEYS.translations, []));
+    writeLocalJSON(LOCAL_KEYS.summaries, readLocalJSON(LOCAL_KEYS.summaries, []));
     this.user = { id: LOCAL_USER_ID, email: session.email, username: session.username };
     return this.user;
   }
@@ -416,13 +419,73 @@ export class DataService {
   }
 
   // =========================================================================
+  // AI 总结记录
+  // =========================================================================
+
+  async listSummaries() {
+    if (this.mode === 'local') {
+      return readLocalJSON(LOCAL_KEYS.summaries, []);
+    }
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('ai_summaries')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  async addSummary(record) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.summaries, []);
+      const row = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random()}`,
+        user_id: LOCAL_USER_ID,
+        summary: record.summary || '',
+        exercise_count: record.exercise_count || 0,
+        created_at: record.created_at || nowISO(),
+      };
+      rows.unshift(row);
+      writeLocalJSON(LOCAL_KEYS.summaries, rows);
+      return row;
+    }
+
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('ai_summaries')
+      .insert({
+        summary: record.summary || '',
+        exercise_count: record.exercise_count || 0,
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  async removeSummary(id) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.summaries, []);
+      writeLocalJSON(
+        LOCAL_KEYS.summaries,
+        rows.filter((row) => row.id !== id)
+      );
+      return;
+    }
+    const client = await this.getSupabaseClient();
+    const { error } = await client.from('ai_summaries').delete().eq('id', id);
+    if (error) throw error;
+  }
+
+  // =========================================================================
   // 数据导入 / 导出
   // =========================================================================
 
   async exportAllData() {
-    const [vocabulary, translations] = await Promise.all([
+    const [vocabulary, translations, summaries] = await Promise.all([
       this.listVocabulary(),
       this.listTranslations(),
+      this.listSummaries(),
     ]);
     return {
       version: 1,
@@ -430,13 +493,15 @@ export class DataService {
       user: this.user,
       vocabulary,
       translations,
+      summaries,
     };
   }
 
-  async replaceAllData({ vocabulary = [], translations = [] }) {
+  async replaceAllData({ vocabulary = [], translations = [], summaries = [] }) {
     if (this.mode === 'local') {
       writeLocalJSON(LOCAL_KEYS.vocabulary, vocabulary);
       writeLocalJSON(LOCAL_KEYS.translations, translations);
+      writeLocalJSON(LOCAL_KEYS.summaries, summaries);
       return;
     }
 
@@ -446,9 +511,11 @@ export class DataService {
 
     await client.from('vocabulary').delete().eq('user_id', userId);
     await client.from('translation_exercises').delete().eq('user_id', userId);
+    await client.from('ai_summaries').delete().eq('user_id', userId);
 
     const vocabRows = vocabulary.map(({ id, user_id, ...rest }) => rest);
     const translationRows = translations.map(({ id, user_id, ...rest }) => rest);
+    const summaryRows = summaries.map(({ id, user_id, ...rest }) => rest);
 
     if (vocabRows.length) {
       const { error: vErr } = await client.from('vocabulary').insert(vocabRows);
@@ -457,6 +524,10 @@ export class DataService {
     if (translationRows.length) {
       const { error: tErr } = await client.from('translation_exercises').insert(translationRows);
       if (tErr) throw tErr;
+    }
+    if (summaryRows.length) {
+      const { error: sErr } = await client.from('ai_summaries').insert(summaryRows);
+      if (sErr) throw sErr;
     }
   }
 }

@@ -384,6 +384,68 @@ export async function generateCorrection({ chinese, userEnglish, standardEnglish
 }
 
 // =========================================================================
+// AI 回译总结
+// =========================================================================
+
+export const SUMMARY_SYSTEM_PROMPT = `你是一位专业且严厉的英语学习教练，精通"回译法"教学（看着中文译文，自己翻译成英文，再与标准原文对照）。
+
+用户会给你他/她近期完成的多次回译练习记录，每条记录包含：课文标题、练习时间、逐句内容（中文原文 / 用户英文回译 / 标准英文原文），以及已有的 AI 逐句批改结果（可能没有）。
+
+请基于这些真实记录，从整体角度做一次总结，严格按照以下结构输出：
+
+## 总体表现
+用 2-3 句话概括用户的整体水平：完成度、准确率、语言流畅度、常见错误的严重程度。
+
+## ✅ 做得好的地方
+列出 3-5 个具体优点，必须引用用户实际写出的句子作为证据（格式：优点说明 + 用户原句 + 标准原文对照）。
+
+## ⚠️ 常见问题与薄弱点
+按错误类型归类（语法错误 / 用词不当 / 语序问题 / 介词搭配 / 时态错误），统计每类出现的次数，并给出最典型的 1-2 个例子（用户原句 → 标准原文 → 为什么错）。
+
+## 🎯 改进方向
+给出 3-5 条可执行的具体建议，每条都要能直接落到下一次练习中（例如：练习某个时态、积累某类搭配、先写短句再合并等）。
+
+## 📅 学习建议
+针对当前的练习数量和频率，给出下一步安排建议（如每周练习次数、复习重点、如何利用生词本）。
+
+要求：
+- 全部用中文输出（必要的英文例句保留）；
+- 只能引用用户实际写出的句子，禁止编造；
+- 语气要鼓励但具体，指出问题要给出证据；
+- 如果练习记录很少，就基于现有少量内容给出诚实的初步判断，不要强行套模板。`;
+
+/**
+ * 生成回译练习整体总结
+ * @param {Array<Object>} exercises - 回译练习记录（dataService.listTranslations 的结果）
+ * @returns {Promise<string>} AI 总结文本
+ */
+export async function generateSummary(exercises) {
+  const payload = (Array.isArray(exercises) ? exercises : []).map((exercise) => ({
+    lesson: exercise.lesson_title || exercise.lesson_id || '未知课文',
+    time: exercise.completed_at || '',
+    sentences: (Array.isArray(exercise.user_translations) ? exercise.user_translations : [])
+      .filter((sentence) => sentence.userEnglish && String(sentence.userEnglish).trim())
+      .map((sentence) => ({
+        chinese: sentence.chinese || '',
+        userEnglish: sentence.userEnglish || '',
+        standardEnglish: sentence.standardEnglish || '',
+      })),
+    aiFeedback: exercise.ai_feedback?.result
+      ? String(exercise.ai_feedback.result).slice(0, 1200)
+      : '',
+  }));
+
+  const result = await chat(
+    [
+      { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
+      { role: 'user', content: `以下是用户的回译练习记录（JSON）：\n${JSON.stringify(payload)}` },
+    ],
+    { temperature: 0.3, maxTokens: 3000 }
+  );
+  return result;
+}
+
+// =========================================================================
 // AI 查词
 // =========================================================================
 

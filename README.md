@@ -12,6 +12,7 @@
 - 🧪 **轮盘式测验**：选择题（英→中）+ 拼写题（中→英），基于简化记忆曲线自动晋级/消灭
 - ✍️ **回译练习**：课文切换为“中文 + 输入框”模式，逐句回译并保存到云端
 - 🤖 **AI 批改**：调用 OpenAI / DeepSeek 兼容 API，按固定格式逐句批改并保存结果
+- 🤖 **AI 总结**：一键总结全部回译练习（优点 / 薄弱点 / 改进方向），保存为可回看条目
 - ⚙️ **设置面板**：API Key（仅存浏览器）、Base URL、模型、测验参数、数据导入导出
 - 🚀 **本地体验模式**：未配置 Supabase 时自动启用，数据存 localStorage，可离线体验全部功能
 
@@ -34,7 +35,7 @@ npx serve .
 ### 2. 配置 Supabase（正式使用，多端同步）
 
 1. 在 [supabase.com](https://supabase.com) 创建免费项目；
-2. 打开 **SQL Editor**，执行 [supabase/schema.sql](supabase/schema.sql)（创建 `profiles`、`vocabulary`、`translation_exercises` 三张表并启用 RLS）；
+2. 打开 **SQL Editor**，执行 [supabase/schema.sql](supabase/schema.sql)（创建 `profiles`、`vocabulary`、`translation_exercises`、`ai_summaries` 四张表并启用 RLS）；
 3. 打开 **Project Settings → API**，复制 `Project URL` 与 `anon public key`；
 4. 编辑 [js/supabase-config.js](js/supabase-config.js)：
 

@@ -6,7 +6,7 @@
  */
 
 import { dataService } from './data.js';
-import { hasApiKey, generateCorrection } from './ai.js';
+import { hasApiKey, generateCorrection, generateSummary } from './ai.js';
 
 function formatDate(value) {
   if (!value) return '未知';
@@ -39,24 +39,58 @@ export class TranslationManager {
     this.getReadingSystem = getReadingSystem;
     this.confirm = confirm || ((message) => window.confirm(message));
     this.items = [];
+    this.summaries = [];
+    this.activeTab = 'exercises';
     this.currentDetailId = null;
 
     this.listEl = document.getElementById('translationList');
+    this.summaryListEl = document.getElementById('summaryList');
     this.countEl = document.getElementById('translationCount');
     this.backBtn = document.getElementById('translationBackBtn');
     this.detailTitle = document.getElementById('translationDetailTitle');
     this.detailTime = document.getElementById('translationDetailTime');
     this.detailContent = document.getElementById('translationDetailContent');
     this.aiContent = document.getElementById('aiFeedbackContent');
+    this.summaryBtn = document.getElementById('aiSummaryBtn');
+    this.summaryModal = document.getElementById('aiSummaryModal');
+    this.summaryContent = document.getElementById('aiSummaryContent');
+    this.summaryCloseBtn = document.getElementById('aiSummaryCloseBtn');
+    this.summaryCopyBtn = document.getElementById('aiSummaryCopyBtn');
+    this.lastSummaryText = '';
+    this.tabs = Array.from(document.querySelectorAll('.module-tab[data-trans-tab]'));
   }
 
   init() {
     this.backBtn.addEventListener('click', () => this.switchView('translations'));
+    this.summaryBtn.addEventListener('click', () => this.runSummary());
+    this.summaryCloseBtn.addEventListener('click', () => this.closeSummary());
+    this.summaryModal.addEventListener('click', (event) => {
+      if (event.target === this.summaryModal) this.closeSummary();
+    });
+    this.summaryCopyBtn.addEventListener('click', () => this.copySummary());
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.summaryModal.classList.contains('open')) {
+        this.closeSummary();
+      }
+    });
+
+    this.tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.activeTab = tab.dataset.transTab;
+        this.tabs.forEach((item) => item.classList.toggle('active', item === tab));
+        this.renderList();
+      });
+    });
   }
 
   async refresh() {
     try {
-      this.items = await dataService.listTranslations();
+      const [translations, summaries] = await Promise.all([
+        dataService.listTranslations(),
+        dataService.listSummaries(),
+      ]);
+      this.items = translations;
+      this.summaries = summaries;
       this.renderList();
     } catch (error) {
       this.toast(error.message || '加载回译记录失败', 'error');
@@ -65,7 +99,34 @@ export class TranslationManager {
 
   renderList() {
     if (!this.listEl) return;
-    this.countEl.textContent = this.items.length ? `共 ${this.items.length} 次练习` : '';
+    const isExercisesTab = this.activeTab === 'exercises';
+
+    this.countEl.textContent = isExercisesTab
+      ? this.items.length
+        ? `共 ${this.items.length} 次练习`
+        : ''
+      : this.summaries.length
+        ? `共 ${this.summaries.length} 次总结`
+        : '';
+
+    // AI总结按钮只在“回译练习”Tab 显示，无练习时禁用
+    this.summaryBtn.classList.toggle('hidden', !isExercisesTab);
+    this.summaryBtn.disabled = this.items.length === 0;
+    this.summaryBtn.title =
+      this.items.length === 0 ? '暂无回译记录' : 'AI 总结全部回译练习';
+
+    this.listEl.classList.toggle('hidden', !isExercisesTab);
+    this.summaryListEl.classList.toggle('hidden', isExercisesTab);
+
+    if (isExercisesTab) {
+      this.renderExerciseList();
+    } else {
+      this.renderSummaryList();
+    }
+  }
+
+  renderExerciseList() {
+    if (!this.listEl) return;
 
     if (!this.items.length) {
       this.listEl.innerHTML = `<p class="placeholder">还没有回译记录。打开任意课文，点击“✍️ 回译练习”开始吧。</p>`;
@@ -100,6 +161,153 @@ export class TranslationManager {
         if (btn.dataset.action === 'delete') this.deleteItem(id);
       });
     });
+  }
+
+  renderSummaryList() {
+    if (!this.summaryListEl) return;
+
+    if (!this.summaries.length) {
+      this.summaryListEl.innerHTML = `<p class="placeholder">还没有 AI 总结。在“回译练习”Tab 点击“🤖 AI总结”生成第一份总结。</p>`;
+      return;
+    }
+
+    const html = this.summaries
+      .map((item) => {
+        const title = item.title || `AI 总结 · ${formatDate(item.created_at)}`;
+        return `
+          <div class="translation-item summary-item" data-id="${item.id}">
+            <div class="translation-item-main">
+              <h3>🤖 ${escapeHTML(title)}</h3>
+              <p>🕒 ${formatDate(item.created_at)} · 基于 ${item.exercise_count || 0} 次回译练习</p>
+            </div>
+            <div class="translation-item-actions">
+              <button type="button" class="nav-btn small" data-action="detail" data-id="${item.id}">📄 查看详情</button>
+              <button type="button" class="danger-btn small" data-action="delete" data-id="${item.id}">🗑️ 删除</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    this.summaryListEl.innerHTML = html;
+
+    this.summaryListEl.querySelectorAll('[data-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.id;
+        if (btn.dataset.action === 'detail') this.showSummaryDetail(id);
+        if (btn.dataset.action === 'delete') this.deleteSummary(id);
+      });
+    });
+  }
+
+  findSummary(id) {
+    return this.summaries.find((item) => item.id === id) || null;
+  }
+
+  showSummaryDetail(id) {
+    const item = this.findSummary(id);
+    if (!item) {
+      this.toast('未找到该总结', 'error');
+      return;
+    }
+    this.lastSummaryText = item.summary || '';
+    this.summaryContent.innerHTML = this.lastSummaryText
+      ? renderMarkdown(this.lastSummaryText)
+      : '<p class="placeholder">总结内容为空</p>';
+    this.summaryCopyBtn.disabled = !this.lastSummaryText;
+    this.openSummary();
+  }
+
+  async deleteSummary(id) {
+    const item = this.findSummary(id);
+    if (!item) return;
+    const confirmed = await this.confirm('确定要删除这份 AI 总结吗？删除后无法恢复。');
+    if (!confirmed) return;
+    try {
+      await dataService.removeSummary(id);
+      this.summaries = this.summaries.filter((entry) => entry.id !== id);
+      this.renderList();
+      this.toast('🗑️ AI 总结已删除');
+    } catch (error) {
+      this.toast(error.message || '删除失败', 'error');
+    }
+  }
+
+  // =========================================================================
+  // AI 总结（全部回译练习）
+  // =========================================================================
+
+  openSummary() {
+    this.summaryModal.classList.add('open');
+    this.summaryModal.setAttribute('aria-hidden', 'false');
+  }
+
+  closeSummary() {
+    this.summaryModal.classList.remove('open');
+    this.summaryModal.setAttribute('aria-hidden', 'true');
+  }
+
+  setSummaryLoading() {
+    this.summaryContent.innerHTML = `
+      <div class="summary-loading">
+        <p>⏳ 正在分析 ${this.items.length} 次回译练习，请稍候...</p>
+      </div>
+    `;
+  }
+
+  async runSummary() {
+    if (!this.items.length) {
+      this.toast('暂无回译练习可总结');
+      return;
+    }
+    if (!hasApiKey()) {
+      this.toast('请先在设置中配置API Key', 'error');
+      return;
+    }
+
+    this.openSummary();
+    this.setSummaryLoading();
+    this.summaryCopyBtn.disabled = true;
+    this.summaryBtn.disabled = true;
+
+    try {
+      const summary = await generateSummary(this.items);
+      this.lastSummaryText = summary;
+      this.summaryContent.innerHTML = renderMarkdown(summary);
+      this.summaryCopyBtn.disabled = false;
+
+      // 保存为可回看的用户数据条目
+      try {
+        const saved = await dataService.addSummary({
+          summary,
+          exercise_count: this.items.length,
+        });
+        this.summaries = [saved, ...this.summaries];
+        this.renderList();
+        this.toast('✅ 总结已保存，可在“AI 总结”Tab 中查看');
+      } catch (saveError) {
+        this.toast(`总结已生成，但保存失败：${saveError.message}`, 'error');
+      }
+    } catch (error) {
+      this.lastSummaryText = '';
+      this.summaryContent.innerHTML = `
+        <div class="summary-error">
+          <p>❌ ${escapeHTML(error.message || 'AI 总结失败')}</p>
+        </div>
+      `;
+      this.summaryCopyBtn.disabled = true;
+    } finally {
+      this.summaryBtn.disabled = this.items.length === 0;
+    }
+  }
+
+  async copySummary() {
+    if (!this.lastSummaryText) return;
+    try {
+      await navigator.clipboard.writeText(this.lastSummaryText);
+      this.toast('✅ 总结已复制到剪贴板');
+    } catch (error) {
+      this.toast('复制失败，请手动选择文本复制', 'error');
+    }
   }
 
   async deleteItem(id) {
@@ -296,4 +504,68 @@ export class TranslationManager {
       }
     }
   }
+}
+
+/**
+ * 将 AI 返回的轻量 Markdown 文本渲染为 HTML（仅支持标题/列表/加粗/段落）
+ */
+function renderMarkdown(text) {
+  const lines = String(text || '').split('\n');
+  let html = '';
+  let listType = null;
+
+  const closeList = () => {
+    if (listType) {
+      html += `</${listType}>`;
+      listType = null;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+
+    const heading = line.match(/^#{2,4}\s+(.+)$/);
+    if (heading) {
+      closeList();
+      html += `<h4>${inlineMarkdown(heading[1])}</h4>`;
+      continue;
+    }
+
+    const bullet = line.match(/^[-*•]\s+(.+)$/);
+    if (bullet) {
+      if (listType !== 'ul') {
+        closeList();
+        html += '<ul>';
+        listType = 'ul';
+      }
+      html += `<li>${inlineMarkdown(bullet[1])}</li>`;
+      continue;
+    }
+
+    const numbered = line.match(/^\d+[.、)]\s+(.+)$/);
+    if (numbered) {
+      if (listType !== 'ol') {
+        closeList();
+        html += '<ol>';
+        listType = 'ol';
+      }
+      html += `<li>${inlineMarkdown(numbered[1])}</li>`;
+      continue;
+    }
+
+    closeList();
+    html += `<p>${inlineMarkdown(line)}</p>`;
+  }
+  closeList();
+  return html;
+}
+
+function inlineMarkdown(text) {
+  return escapeHTML(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`(.+?)`/g, '<code>$1</code>');
 }

@@ -103,6 +103,27 @@ create policy "translation_update_own" on public.translation_exercises
 create policy "translation_delete_own" on public.translation_exercises
   for delete using (auth.uid() = user_id);
 
--- 4) 可选：允许通过服务端生成 UUID 的扩展（Supabase 默认已启用）
--- 不需要额外操作。
+-- 4) ai_summaries：AI 回译总结记录
+create table if not exists public.ai_summaries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  summary text not null,
+  exercise_count int not null default 0,
+  created_at timestamptz not null default now()
+);
 
+create index if not exists ai_summaries_user_idx on public.ai_summaries (user_id, created_at desc);
+
+alter table public.ai_summaries enable row level security;
+
+create policy "ai_summaries_select_own" on public.ai_summaries
+  for select using (auth.uid() = user_id);
+
+create policy "ai_summaries_insert_own" on public.ai_summaries
+  for insert with check (auth.uid() = user_id);
+
+create policy "ai_summaries_update_own" on public.ai_summaries
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "ai_summaries_delete_own" on public.ai_summaries
+  for delete using (auth.uid() = user_id);
