@@ -7,6 +7,7 @@
 - 🔐 **用户认证**：邮箱 + 密码注册/登录（Supabase Auth），数据按用户隔离（RLS）
 - 🎧 **课文点读**：继承原项目的单句点读、双语切换、倍速、循环、深浅主题
 - 🔍 **查词模式**：开启后点击课文中任意英文单词，弹出悬浮查词窗（词性、中文释义、固定搭配），一键加入生词本
+- 📚 **内置离线词典**：`data/dictionary.json` 覆盖 NCE 四册课文全部单词（7216 词条），无网络也能查词；配置 AI 后优先使用 AI 释义
 - 📖 **生词本**：卡片流展示（学习中 / 待复习 / 已消灭），支持删除、来源课文与加入时间
 - 🧪 **轮盘式测验**：选择题（英→中）+ 拼写题（中→英），基于简化记忆曲线自动晋级/消灭
 - ✍️ **回译练习**：课文切换为“中文 + 输入框”模式，逐句回译并保存到云端
@@ -64,6 +65,15 @@ export const SUPABASE_CONFIG = {
 - **模型**：如 `deepseek-chat`、`gpt-4o-mini` 等
 
 未配置 AI Key 时，查词会回退到免费在线词典接口；AI 批改按钮会提示先配置 Key。
+
+> 说明：查词优先级为 **AI（若已配置）→ 内置离线词典 → 在线词典兜底**。
+> 内置词典基于 ECDICT 开源词库生成，覆盖 NCE1-4 全部课文词汇，因此离线环境下查词仍然可用；
+> 如果课文资源更新出现生词查不到，可运行下面的命令重新生成：
+>
+> ```bash
+> # 先克隆 ECDICT 词库：git clone --depth 1 https://github.com/skywind3000/ECDICT.git
+> node scripts/build-dictionary.mjs ECDICT/ecdict.csv
+> ```
 
 ## 🧠 生词测验机制
 
@@ -123,4 +133,3 @@ export const SUPABASE_CONFIG = {
 - 音频资源来自 [tangx/New-Concept-English](https://github.com/tangx/New-Concept-English)
 - 中文字幕由原项目使用 Gemini AI 生成
 - 本项目仅供个人学习研究使用，非商业用途，请支持正版教材
-

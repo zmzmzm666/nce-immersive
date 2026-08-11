@@ -183,6 +183,15 @@ try {
   const userName = await cdp.eval(`document.getElementById('userName').textContent`);
   assert(userName === '本地用户', `用户名显示为“${userName}”`);
 
+  // 内置离线词典可用
+  const dictInfo = await cdp.eval(`
+    fetch('data/dictionary.json')
+      .then(r => r.json())
+      .then(d => ({ count: Object.keys(d.words || {}).length, excuse: Boolean(d.words?.excuse) }))
+      .catch(() => ({ count: 0, excuse: false }))
+  `);
+  assert(dictInfo.count > 5000 && dictInfo.excuse, `内置离线词典已加载（${dictInfo.count} 词条）`);
+
   const unitItems = await cdp.eval(`document.querySelectorAll('#unitListContainer .unit-item').length`);
   console.log(`ℹ️ 单元列表数量：${unitItems}`);
 
@@ -305,7 +314,23 @@ try {
   await sleep(600);
   await cdp.eval(`document.getElementById('wordLookupToggle').click()`);
   await sleep(400);
+
+  // 13a) 查词模式下点击单词不应触发点读（音频应保持暂停且时间不变）
+  const beforeState = await cdp.eval(`({
+    paused: document.getElementById('audioPlayer').paused,
+    time: document.getElementById('audioPlayer').currentTime
+  })`);
   await cdp.eval(`document.querySelector('.word-token').click()`);
+  await sleep(700);
+  const afterState = await cdp.eval(`({
+    paused: document.getElementById('audioPlayer').paused,
+    time: document.getElementById('audioPlayer').currentTime
+  })`);
+  assert(
+    afterState.paused === true && afterState.time === beforeState.time,
+    `点击单词不触发点读（paused=${afterState.paused}, time=${afterState.time.toFixed(2)}s）`
+  );
+
   const popupVisible = await cdp.eval(`!document.getElementById('wordPopup').classList.contains('hidden')`);
   assert(popupVisible, '点击单词弹出查词窗');
   const popupWord = await waitForEval(
@@ -314,6 +339,15 @@ try {
     18000
   );
   console.log(`ℹ️ 查词结果：${popupWord}`);
+  const meaningText = await waitForEval(
+    cdp,
+    `document.querySelector('#wordPopup .word-meaning')?.textContent || ''`,
+    8000
+  );
+  assert(
+    meaningText && !meaningText.includes('未找到释义'),
+    `查词返回释义（${meaningText.slice(0, 40)}...）`
+  );
   await shot(cdp, '08-word-popup.png');
 
   const addBtnExists = await waitForEval(cdp, `Boolean(document.getElementById('addVocabBtn'))`, 8000);

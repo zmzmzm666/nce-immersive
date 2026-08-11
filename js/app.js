@@ -252,6 +252,14 @@ export class App {
     const phrasesHint = result.phrases?.length
       ? '<p class="word-phrases-hint">右侧显示固定搭配</p>'
       : '';
+    const manualInput = result.meaning
+      ? ''
+      : `
+        <label class="word-manual">
+          <span>未查询到释义，可手动填写：</span>
+          <input id="manualMeaningInput" type="text" placeholder="输入中文释义，便于加入生词本" />
+        </label>
+      `;
 
     this.wordPopup.innerHTML = `
       <div class="word-popup-card">
@@ -260,6 +268,7 @@ export class App {
           ${phonetic}
         </div>
         <p class="word-meaning"><span class="word-pos">${pos}</span>${escapeHTML(meaning)}</p>
+        ${manualInput}
         ${phrasesHint}
         <div class="word-popup-actions">
           <button id="addVocabBtn" type="button" class="primary-btn small">➕ 加入生词本</button>
@@ -325,9 +334,13 @@ export class App {
   async addToVocabulary(result) {
     const meta = this.readingSystem?.getCurrentLessonMeta?.() || {};
     try {
+      const manualMeaning = this.wordPopup
+        .querySelector('#manualMeaningInput')?.value?.trim();
       await dataService.addVocabulary({
         word: result.word,
-        meaning: `${result.pos ? result.pos + ' ' : ''}${result.meaning}`.trim(),
+        meaning:
+          manualMeaning ||
+          `${result.pos ? result.pos + ' ' : ''}${result.meaning}`.trim(),
         source_lesson: meta.lessonId || '',
       });
       this.toast(`✅ 已将 “${result.word}” 加入生词本`);

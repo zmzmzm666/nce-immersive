@@ -1146,6 +1146,9 @@ export class ReadingSystem {
     delegate(this.dom.lyricsDisplay, 'click', '.word-token', (event) => {
       if (!this.state.wordLookupMode) return;
       event.stopPropagation();
+      // 两个委托监听器挂在同一个容器上，stopPropagation 无法阻止同级监听器，
+      // 必须使用 stopImmediatePropagation 阻止随后绑定的 .lyric-line 点读逻辑
+      event.stopImmediatePropagation();
       const token = event.target.closest('.word-token');
       if (token?.dataset.word && this.onWordClick) {
         this.onWordClick(token.dataset.word, token);
@@ -1168,6 +1171,10 @@ export class ReadingSystem {
       // event.currentTarget 指向绑定事件的父容器，而非被点击的 .lyric-line
       const lyricLine = event.target.closest('.lyric-line');
       if (lyricLine) {
+        // 双保险：查词模式下点击单词时绝不触发点读
+        if (this.state.wordLookupMode && event.target.closest('.word-token')) {
+          return;
+        }
         this.handleLyricActivate(lyricLine);
       }
     });

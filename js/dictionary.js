@@ -8,6 +8,58 @@
 
 import { hasApiKey, lookupWordWithAI } from './ai.js';
 
+let localDictionaryPromise = null;
+
+/**
+ * 懒加载内置离线词典（data/dictionary.json）
+ * 词典覆盖 NCE 四册课文出现的全部单词，加载失败时静默降级
+ */
+export function loadLocalDictionary() {
+  if (!localDictionaryPromise) {
+    localDictionaryPromise = fetch('data/dictionary.json')
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((data) => (data && typeof data.words === 'object' ? data.words : {}))
+      .catch((error) => {
+        console.warn('Failed to load local dictionary:', error);
+        localDictionaryPromise = null;
+        return {};
+      });
+  }
+  return localDictionaryPromise;
+}
+
+/**
+ * 在本地词典中查找（含简单词形回退：-'s / -s 复数）
+ */
+function lookupLocal(dictionary, word) {
+  if (!dictionary) return null;
+  const candidates = [word, word.toLowerCase()];
+  const lower = word.toLowerCase();
+  if (lower.endsWith("'s") && lower.length > 3) candidates.push(lower.slice(0, -2));
+  if (lower.endsWith('s') && lower.length > 4) candidates.push(lower.slice(0, -1));
+  if (lower.endsWith('ies') && lower.length > 5) candidates.push(`${lower.slice(0, -3)}y`);
+  if (lower.endsWith('ed') && lower.length > 4) candidates.push(lower.slice(0, -2));
+  if (lower.endsWith('ing') && lower.length > 6) candidates.push(lower.slice(0, -3));
+
+  for (const candidate of candidates) {
+    const entry = dictionary[candidate];
+    if (entry) {
+      return {
+        word,
+        phonetic: entry[2] || '',
+        pos: entry[0] || '',
+        meaning: entry[1] || '',
+        phrases: [],
+        source: 'local',
+      };
+    }
+  }
+  return null;
+}
+
 async function fetchJSON(url, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -105,16 +157,26 @@ export async function lookupWord(word) {
   const normalized = String(word || '').trim().replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '');
   if (!normalized) throw new Error('无效的单词');
 
+  // 1) 已配置 AI：优先使用 AI（质量最高，可返回固定搭配）
   if (hasApiKey()) {
     try {
       const result = await lookupWordWithAI(normalized);
-      return { ...result, source: 'ai' };
+      if (result?.meaning) {
+        return { ...result, source: 'ai' };
+      }
     } catch (error) {
-      // AI 失败时回退到在线词典
+      // AI 失败时继续回退
       console.warn('AI lookup failed, fallback to online dictionary:', error);
     }
   }
 
+  // 2) 内置离线词典（覆盖 NCE 四册全部课文单词，无网络也可用）
+  const localResult = lookupLocal(await loadLocalDictionary(), normalized);
+  if (localResult) {
+    return localResult;
+  }
+
+  // 3) 在线词典兜底
   const online = await lookupWordOnline(normalized);
   if (online) {
     return { ...online, source: 'online' };
