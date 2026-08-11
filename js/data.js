@@ -170,7 +170,11 @@ export class DataService {
     const { data, error } = await client.auth.signUp({
       email,
       password,
-      options: { data: { username } },
+      options: {
+        data: { username },
+        // 确认邮件里的链接跳回“当前站点”，本地/线上自动适配
+        emailRedirectTo: `${window.location.origin}/`,
+      },
     });
     if (error) throw error;
 
