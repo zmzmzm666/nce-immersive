@@ -18,6 +18,41 @@ const LOCAL_KEYS = {
 
 const LOCAL_USER_ID = 'local-user';
 
+let supabaseSDKPromise = null;
+
+/**
+ * 加载 Supabase SDK（优先本地内置 js/vendor/supabase.js，不依赖外网 CDN）
+ * @returns {Promise<{createClient: Function}>}
+ */
+function loadSupabaseSDK() {
+  if (window.supabase?.createClient) {
+    return Promise.resolve(window.supabase);
+  }
+  if (supabaseSDKPromise) {
+    return supabaseSDKPromise;
+  }
+
+  supabaseSDKPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'js/vendor/supabase.js';
+    script.onload = () => {
+      if (window.supabase?.createClient) {
+        resolve(window.supabase);
+      } else {
+        supabaseSDKPromise = null;
+        reject(new Error('Supabase SDK 加载失败，请刷新页面重试。'));
+      }
+    };
+    script.onerror = () => {
+      supabaseSDKPromise = null;
+      reject(new Error('Supabase SDK 加载失败，请检查网络后重试。'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return supabaseSDKPromise;
+}
+
 function readLocalJSON(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -84,15 +119,14 @@ export class DataService {
   async getSupabaseClient() {
     if (this.client) return this.client;
     try {
-      const { createClient } = await import(
-        'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2'
-      );
+      const supabase = await loadSupabaseSDK();
+      const { createClient } = supabase;
       this.client = createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey, {
         auth: { persistSession: true, autoRefreshToken: true },
       });
       return this.client;
     } catch (error) {
-      throw new Error('Supabase SDK 加载失败，请检查网络后重试。');
+      throw error;
     }
   }
 

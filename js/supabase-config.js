@@ -21,4 +21,5 @@ export const SUPABASE_CONFIG = {
 };
 
 export const isSupabaseConfigured = () =>
+  window.NCE_FORCE_LOCAL_MODE !== true &&
   Boolean(SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey);

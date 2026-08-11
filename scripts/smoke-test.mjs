@@ -146,6 +146,11 @@ try {
   await cdp.send('Runtime.enable');
   await cdp.send('Log.enable');
 
+  // 自动化测试强制使用本地演示模式（不影响真实用户的 Supabase 模式）
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.NCE_FORCE_LOCAL_MODE = true;',
+  });
+
   await cdp.send('Page.navigate', { url: BASE_URL });
   await sleep(3500);
 
