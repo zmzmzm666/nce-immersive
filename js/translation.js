@@ -31,11 +31,13 @@ export class TranslationManager {
    * @param {(message: string, type?: string) => void} deps.toast
    * @param {(view: string) => void} deps.switchView
    * @param {() => import('./ReadingSystem.js').ReadingSystem} deps.getReadingSystem
+   * @param {(message: string) => Promise<boolean>} [deps.confirm] - 确认对话框，返回是否确认
    */
-  constructor({ toast, switchView, getReadingSystem }) {
+  constructor({ toast, switchView, getReadingSystem, confirm }) {
     this.toast = toast;
     this.switchView = switchView;
     this.getReadingSystem = getReadingSystem;
+    this.confirm = confirm || ((message) => window.confirm(message));
     this.items = [];
     this.currentDetailId = null;
 
@@ -82,6 +84,7 @@ export class TranslationManager {
             <div class="translation-item-actions">
               <button type="button" class="nav-btn small" data-action="detail" data-id="${item.id}">📄 查看详情</button>
               <button type="button" class="primary-btn small" data-action="feedback" data-id="${item.id}">🤖 AI批错</button>
+              <button type="button" class="danger-btn small" data-action="delete" data-id="${item.id}">🗑️ 删除</button>
             </div>
           </div>`;
       })
@@ -94,8 +97,28 @@ export class TranslationManager {
         const id = btn.dataset.id;
         if (btn.dataset.action === 'detail') this.showDetail(id);
         if (btn.dataset.action === 'feedback') this.runAIFeedback(id, btn);
+        if (btn.dataset.action === 'delete') this.deleteItem(id);
       });
     });
+  }
+
+  async deleteItem(id) {
+    const item = this.findItem(id);
+    if (!item) return;
+
+    const confirmed = await this.confirm(
+      `确定要删除「${item.lesson_title || item.lesson_id || '这条回译练习'}」吗？删除后无法恢复。`
+    );
+    if (!confirmed) return;
+
+    try {
+      await dataService.removeTranslation(id);
+      this.items = this.items.filter((entry) => entry.id !== id);
+      this.renderList();
+      this.toast('🗑️ 回译记录已删除');
+    } catch (error) {
+      this.toast(error.message || '删除失败', 'error');
+    }
   }
 
   async saveExercise(lessonMeta, sentences) {

@@ -1135,6 +1135,25 @@ body.blur-translation .lyric-line:hover .lyric-text {
   font-family: var(--font-display);
 }
 
+.confirm-card {
+  width: min(92vw, 380px);
+  text-align: center;
+}
+
+.confirm-message {
+  margin: 14px 0 18px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
 .support-text {
   margin-top: 12px;
   color: var(--ink-2);

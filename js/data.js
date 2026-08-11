@@ -401,6 +401,20 @@ export class DataService {
     return data;
   }
 
+  async removeTranslation(id) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.translations, []);
+      writeLocalJSON(
+        LOCAL_KEYS.translations,
+        rows.filter((row) => row.id !== id)
+      );
+      return;
+    }
+    const client = await this.getSupabaseClient();
+    const { error } = await client.from('translation_exercises').delete().eq('id', id);
+    if (error) throw error;
+  }
+
   // =========================================================================
   // 数据导入 / 导出
   // =========================================================================

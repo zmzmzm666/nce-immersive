@@ -38,6 +38,12 @@ export class App {
     this.lessonToolbar = document.getElementById('lessonToolbar');
     this.currentLessonLabel = document.getElementById('currentLessonLabel');
     this.saveBackTranslateBtn = document.getElementById('saveBackTranslateBtn');
+    this.confirmModal = document.getElementById('confirmModal');
+    this.confirmModalTitle = document.getElementById('confirmModalTitle');
+    this.confirmModalMessage = document.getElementById('confirmModalMessage');
+    this.confirmOkBtn = document.getElementById('confirmOkBtn');
+    this.confirmCancelBtn = document.getElementById('confirmCancelBtn');
+    this.confirmResolver = null;
 
     this.vocabManager = new VocabularyManager({
       dataService,
@@ -48,6 +54,7 @@ export class App {
       toast: (message, type) => this.toast(message, type),
       switchView: (view) => this.switchView(view),
       getReadingSystem: () => this.readingSystem,
+      confirm: (message) => this.confirmDialog(message),
     });
     this.settingsManager = new SettingsManager({
       toast: (message, type) => this.toast(message, type),
@@ -66,6 +73,7 @@ export class App {
     this.bindHeaderEvents();
     this.bindWordPopupEvents();
     this.bindBackTranslateSave();
+    this.bindConfirmModal();
 
     const { user, mode } = await dataService.init();
     if (user) {
@@ -183,6 +191,51 @@ export class App {
         rs.exitBackTranslation();
       }
     });
+  }
+
+  // =========================================================================
+  // 通用确认弹窗
+  // =========================================================================
+
+  bindConfirmModal() {
+    this.confirmOkBtn.addEventListener('click', () => this.settleConfirm(true));
+    this.confirmCancelBtn.addEventListener('click', () => this.settleConfirm(false));
+    this.confirmModal.addEventListener('click', (event) => {
+      if (event.target === this.confirmModal) this.settleConfirm(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.confirmModal.classList.contains('open')) {
+        this.settleConfirm(false);
+      }
+    });
+  }
+
+  /**
+   * 弹出确认框，用户确认后 resolve(true)，取消/关闭 resolve(false)
+   * @param {string} message
+   * @param {Object} [options]
+   * @returns {Promise<boolean>}
+   */
+  confirmDialog(message, options = {}) {
+    if (this.confirmResolver) {
+      this.settleConfirm(false);
+    }
+    return new Promise((resolve) => {
+      this.confirmResolver = resolve;
+      this.confirmModalTitle.textContent = options.title || '确认操作';
+      this.confirmModalMessage.textContent = message;
+      this.confirmOkBtn.textContent = options.okText || '删除';
+      this.confirmModal.classList.add('open');
+      this.confirmModal.setAttribute('aria-hidden', 'false');
+    });
+  }
+
+  settleConfirm(value) {
+    if (!this.confirmResolver) return;
+    this.confirmResolver(value);
+    this.confirmResolver = null;
+    this.confirmModal.classList.remove('open');
+    this.confirmModal.setAttribute('aria-hidden', 'true');
   }
 
   // =========================================================================

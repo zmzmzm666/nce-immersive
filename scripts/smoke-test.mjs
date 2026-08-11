@@ -308,6 +308,33 @@ try {
   );
   assert(keyHint, '未配置 API Key 时 AI 批错给出提示');
 
+  // 11a) 删除回译记录（先取消再确认）
+  await cdp.eval(`document.getElementById('translationBackBtn').click()`);
+  await sleep(400);
+  await cdp.eval(`document.querySelector('[data-action="delete"]').click()`);
+  await sleep(300);
+  const confirmOpen = await cdp.eval(
+    `document.getElementById('confirmModal').classList.contains('open')`
+  );
+  assert(confirmOpen, '点击删除弹出确认框');
+  await shot(cdp, '07b-delete-confirm.png');
+
+  await cdp.eval(`document.getElementById('confirmCancelBtn').click()`);
+  await sleep(300);
+  const remainCount = await cdp.eval(`document.querySelectorAll('.translation-item').length`);
+  assert(remainCount === 1, '取消删除后记录保留');
+
+  await cdp.eval(`document.querySelector('[data-action="delete"]').click()`);
+  await sleep(300);
+  await cdp.eval(`document.getElementById('confirmOkBtn').click()`);
+  await sleep(800);
+  const afterDeleteCount = await cdp.eval(`document.querySelectorAll('.translation-item').length`);
+  assert(afterDeleteCount === 0, '确认删除后记录移除');
+  const emptyHint = await cdp.eval(
+    `document.getElementById('translationList').textContent.includes('还没有回译记录')`
+  );
+  assert(emptyHint, '删除后显示空状态提示');
+
   // 12) 设置保存 / 持久化 / API Key 混淆
   await cdp.eval(`document.getElementById('settingsNavBtn').click()`);
   await sleep(500);
