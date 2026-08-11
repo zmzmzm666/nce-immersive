@@ -66,6 +66,28 @@ export const SUPABASE_CONFIG = {
 
 未配置 AI Key 时，查词会回退到免费在线词典接口；AI 批改按钮会提示先配置 Key。
 
+#### OpenCode（Zen / Go）接入示例
+
+OpenCode 提供 OpenAI 兼容接口，但**不允许浏览器跨域直连（无 CORS 头）**，应用会自动改走本站的同源转发接口：
+
+```text
+API Base URL：https://opencode.ai/zen/go/v1/chat/completions   # Go（订阅制）
+              https://opencode.ai/zen/v1/chat/completions     # Zen（按量付费）
+API Key：opencode.ai 后台生成的 OPENCODE_API_KEY
+模型：点击设置里的“📋 获取模型列表”自动拉取，或直接填写，如：
+      deepseek-v4-flash / deepseek-v4-pro / gpt-5.6-luna / glm-5.2 / qwen3.8-max
+```
+
+转发接口说明：
+
+- 本地开发：`node serve.mjs` 已内置 `POST /api/ai`，无需额外配置；
+- Vercel：仓库里的 [api/ai.mjs](api/ai.mjs) 会自动部署为 `/api/ai`；
+- Netlify：[netlify/functions/ai.mjs](netlify/functions/ai.mjs) 会自动部署为 `/.netlify/functions/ai`；
+- API Key 仅由浏览器在请求头中携带，转发服务不保存、不记录，仅做透传；
+- 转发目标域名限制在允许列表（opencode.ai、api.openai.com、api.deepseek.com 等），可在 [api/relay-core.mjs](api/relay-core.mjs) 中调整。
+
+设置面板提供 **🔌 测试连接** 按钮，可直接看到接口返回的真实错误（如 `401 Invalid API key`、`ModelError`），方便排查。
+
 > 说明：查词优先级为 **AI（若已配置）→ 内置离线词典 → 在线词典兜底**。
 > 内置词典基于 ECDICT 开源词库生成，覆盖 NCE1-4 全部课文词汇，因此离线环境下查词仍然可用；
 > 如果课文资源更新出现生词查不到，可运行下面的命令重新生成：

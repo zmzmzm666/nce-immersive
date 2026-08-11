@@ -192,7 +192,21 @@ try {
   `);
   assert(dictInfo.count > 5000 && dictInfo.excuse, `内置离线词典已加载（${dictInfo.count} 词条）`);
 
-  const unitItems = await cdp.eval(`document.querySelectorAll('#unitListContainer .unit-item').length`);
+  // 外部课文资源站（nce.mleo.site）偶尔慢/抖动，轮询等待课程列表加载，必要时刷新重试
+  let unitItems = 0;
+  for (let attempt = 0; attempt < 4 && unitItems === 0; attempt++) {
+    unitItems = await waitForEval(
+      cdp,
+      `document.querySelectorAll('#unitListContainer .unit-item').length`,
+      20000,
+      1000
+    );
+    if (unitItems === 0 && attempt < 3) {
+      console.log(`⚠️ 课程列表未加载（第 ${attempt + 1} 次），刷新页面重试...`);
+      await cdp.send('Page.reload', { ignoreCache: true });
+      await sleep(5000);
+    }
+  }
   console.log(`ℹ️ 单元列表数量：${unitItems}`);
 
   const lessonLabel = await cdp.eval(`document.getElementById('currentLessonLabel').textContent`);
@@ -308,6 +322,37 @@ try {
   assert(!rawKeyLeak, 'API Key 不以明文存储在 localStorage');
   const storedModel = await cdp.eval(`JSON.parse(localStorage.getItem('nce.settings')).model`);
   assert(storedModel === 'gpt-4o-mini', '设置保存后可恢复（模型 gpt-4o-mini）');
+
+  // 12a) OpenCode 接入：通过 /api/ai 转发，错误信息应来自服务端而非 CORS
+  await cdp.eval(`
+    document.getElementById('apiKeyInput').value = 'dummy-key';
+    document.getElementById('apiBaseUrlInput').value = 'https://opencode.ai/zen/go/v1/chat/completions';
+    document.getElementById('modelInput').value = 'deepseek-v4-flash';
+    document.getElementById('saveSettingsBtn').click();
+    document.getElementById('testAiBtn').click();
+  `);
+  const testResult = await waitForEval(
+    cdp,
+    `(() => { const t = document.getElementById('aiTestResult').textContent || ''; return t && !t.includes('正在') ? t : ''; })()`,
+    30000
+  );
+  console.log(`ℹ️ 测试连接结果：${testResult}`);
+  assert(
+    testResult && (testResult.includes('401') || testResult.includes('Invalid')),
+    'OpenCode 转发路径可用（返回服务端鉴权错误，而非 CORS 拦截）'
+  );
+
+  await cdp.eval(`document.getElementById('fetchModelsBtn').click()`);
+  const modelsResult = await waitForEval(
+    cdp,
+    `(() => { const t = document.getElementById('aiTestResult').textContent || ''; return t && !t.includes('正在') ? t : ''; })()`,
+    30000
+  );
+  console.log(`ℹ️ 模型列表：${modelsResult}`);
+  assert(
+    modelsResult && modelsResult.includes('deepseek'),
+    '可通过转发获取 OpenCode 模型列表'
+  );
 
   // 13) 查词弹窗 + 加入生词本
   await cdp.eval(`document.getElementById('appTitle').click()`);

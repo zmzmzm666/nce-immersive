@@ -7,6 +7,7 @@ import http from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handleRelay } from './api/relay-core.mjs';
 
 const rootDir = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const port = Number(process.argv[2] || process.env.PORT || 8787);
@@ -29,11 +30,50 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   let pathname;
+  let searchParams;
   try {
-    pathname = decodeURIComponent(new URL(req.url, `http://${req.headers.host}`).pathname);
+    const parsed = new URL(req.url, `http://${req.headers.host}`);
+    pathname = decodeURIComponent(parsed.pathname);
+    searchParams = parsed.searchParams;
   } catch {
     res.writeHead(400);
     res.end('Bad request');
+    return;
+  }
+
+  // AI 转发接口（解决 OpenCode 等服务的 CORS 限制）
+  if (pathname === '/api/ai') {
+    if (req.method === 'GET' && searchParams.get('probe') === '1') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'Content-Type': 'application/json' });
+      res.end('{"error":"method not allowed"}');
+      return;
+    }
+
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 2 * 1024 * 1024) req.destroy();
+    });
+    req.on('end', async () => {
+      let payload;
+      try {
+        payload = JSON.parse(raw || '{}');
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid JSON body' }));
+        return;
+      }
+      const result = await handleRelay(payload);
+      res.writeHead(result.status, {
+        'Content-Type': result.contentType || 'application/json',
+      });
+      res.end(result.body);
+    });
     return;
   }
 

@@ -5,7 +5,7 @@
  * @module settings
  */
 
-import { getSettings, saveSettings } from './ai.js';
+import { getSettings, saveSettings, testConnection, fetchModels } from './ai.js';
 import { dataService } from './data.js';
 
 export class SettingsManager {
@@ -27,6 +27,9 @@ export class SettingsManager {
     this.exportBtn = document.getElementById('exportDataBtn');
     this.importBtn = document.getElementById('importDataBtn');
     this.importFile = document.getElementById('importFileInput');
+    this.testAiBtn = document.getElementById('testAiBtn');
+    this.fetchModelsBtn = document.getElementById('fetchModelsBtn');
+    this.testResult = document.getElementById('aiTestResult');
   }
 
   init() {
@@ -41,6 +44,23 @@ export class SettingsManager {
     this.exportBtn.addEventListener('click', () => this.exportData());
     this.importBtn.addEventListener('click', () => this.importFile.click());
     this.importFile.addEventListener('change', () => this.importData(this.importFile.files[0]));
+    this.testAiBtn.addEventListener('click', () => this.runConnectionTest());
+    this.fetchModelsBtn.addEventListener('click', () => this.runFetchModels());
+  }
+
+  /** 用当前表单值静默保存，返回设置对象 */
+  collectAndSave() {
+    const threshold = Math.max(1, Math.min(10, parseInt(this.inputs.threshold.value, 10) || 3));
+    const interval = Math.max(1, Math.min(720, parseInt(this.inputs.interval.value, 10) || 24));
+    const settings = {
+      apiKey: this.inputs.apiKey.value.trim(),
+      apiBaseUrl: this.inputs.apiBaseUrl.value.trim() || 'https://api.deepseek.com',
+      model: this.inputs.model.value.trim() || 'deepseek-chat',
+      consecutiveCorrectThreshold: threshold,
+      reviewIntervalHours: interval,
+    };
+    saveSettings(settings);
+    return settings;
   }
 
   /** 进入设置视图时填充当前值 */
@@ -54,17 +74,48 @@ export class SettingsManager {
   }
 
   save() {
-    const threshold = Math.max(1, Math.min(10, parseInt(this.inputs.threshold.value, 10) || 3));
-    const interval = Math.max(1, Math.min(720, parseInt(this.inputs.interval.value, 10) || 24));
-    const settings = {
-      apiKey: this.inputs.apiKey.value.trim(),
-      apiBaseUrl: this.inputs.apiBaseUrl.value.trim() || 'https://api.deepseek.com',
-      model: this.inputs.model.value.trim() || 'deepseek-chat',
-      consecutiveCorrectThreshold: threshold,
-      reviewIntervalHours: interval,
-    };
-    saveSettings(settings);
+    this.collectAndSave();
     this.toast('✅ 设置已保存（仅存储在本浏览器）');
+  }
+
+  setTestResult(message, type = 'info') {
+    this.testResult.textContent = message;
+    this.testResult.className = `ai-test-result ${type}`;
+  }
+
+  async runConnectionTest() {
+    this.collectAndSave();
+    this.setTestResult('⏳ 正在测试连接，请稍候...');
+    this.testAiBtn.disabled = true;
+    try {
+      const reply = await testConnection();
+      this.setTestResult(`✅ 连接成功！模型回复：${reply}`, 'success');
+    } catch (error) {
+      this.setTestResult(`❌ ${error.message}`, 'error');
+    } finally {
+      this.testAiBtn.disabled = false;
+    }
+  }
+
+  async runFetchModels() {
+    this.collectAndSave();
+    this.setTestResult('⏳ 正在获取模型列表...');
+    this.fetchModelsBtn.disabled = true;
+    try {
+      const models = await fetchModels();
+      const datalist = document.getElementById('modelOptions');
+      datalist.innerHTML = models
+        .map((model) => `<option value="${escapeHTML(model)}"></option>`)
+        .join('');
+      this.setTestResult(
+        `✅ 获取到 ${models.length} 个模型：${models.slice(0, 12).join('、')}${models.length > 12 ? '…' : ''}`,
+        'success'
+      );
+    } catch (error) {
+      this.setTestResult(`❌ ${error.message}`, 'error');
+    } finally {
+      this.fetchModelsBtn.disabled = false;
+    }
   }
 
   async exportData() {
@@ -102,4 +153,13 @@ export class SettingsManager {
       this.importFile.value = '';
     }
   }
+}
+
+function escapeHTML(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

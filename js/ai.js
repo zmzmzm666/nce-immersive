@@ -87,6 +87,80 @@ export function hasApiKey() {
   return Boolean(getSettings().apiKey);
 }
 
+// =========================================================================
+// 同源转发（解决 OpenCode 等服务商不允许浏览器跨域直连的问题）
+// =========================================================================
+
+const RELAY_CANDIDATES = [
+  '/api/ai', // 本地 serve.mjs / Vercel
+  '/.netlify/functions/ai', // Netlify Functions
+];
+
+let relayState = { checked: false, path: null };
+
+/**
+ * 探测可用的同源转发接口（结果缓存，避免每次请求都探测）
+ * @returns {Promise<string|null>}
+ */
+async function detectRelayPath() {
+  if (relayState.checked) return relayState.path;
+  relayState.checked = true;
+
+  for (const candidate of RELAY_CANDIDATES) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const response = await fetch(`${candidate}?probe=1`, {
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (response.ok) {
+        relayState.path = candidate;
+        break;
+      }
+    } catch {
+      // 尝试下一个候选地址
+    }
+  }
+  return relayState.path;
+}
+
+async function postViaRelay(path, payload) {
+  const response = await fetchWithTimeout(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }, 30000);
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`AI 请求失败（${response.status}）：${text.slice(0, 300)}`);
+  }
+  return text;
+}
+
+/** 带超时的 fetch，避免某些服务商无响应时一直挂起 */
+async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseCompletion(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error('AI 返回内容不是有效的 JSON');
+  }
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) throw new Error('AI 返回内容为空');
+  return content;
+}
+
 /** 规范化 base URL，并返回候选 API 端点 */
 function buildEndpoints(baseUrl) {
   const base = String(baseUrl || DEFAULT_SETTINGS.apiBaseUrl).trim().replace(/\/+$/, '');
@@ -97,6 +171,16 @@ function buildEndpoints(baseUrl) {
     return [`${base}/chat/completions`];
   }
   return [`${base}/v1/chat/completions`, `${base}/chat/completions`];
+}
+
+/** 根据 API Base URL 推断 /models 地址 */
+function buildModelsUrl(baseUrl) {
+  const base = String(baseUrl || DEFAULT_SETTINGS.apiBaseUrl).trim().replace(/\/+$/, '');
+  if (base.endsWith('/chat/completions')) {
+    return `${base.slice(0, -'/chat/completions'.length)}/models`;
+  }
+  if (base.endsWith('/v1')) return `${base}/models`;
+  return `${base}/v1/models`;
 }
 
 /**
@@ -113,10 +197,13 @@ export async function chat(messages, options = {}) {
 
   const endpoints = buildEndpoints(settings.apiBaseUrl);
   let lastError = null;
+  let corsIssue = false;
+  let lastEndpoint = null;
 
   for (const endpoint of endpoints) {
+    lastEndpoint = endpoint;
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetchWithTimeout(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -138,16 +225,98 @@ export async function chat(messages, options = {}) {
         break;
       }
 
-      const data = await response.json();
-      const content = data?.choices?.[0]?.message?.content;
-      if (!content) throw new Error('AI 返回内容为空');
-      return content;
+      return parseCompletion(await response.text());
     } catch (error) {
       lastError = error;
+      // 网络层错误通常是 CORS 拦截（请求根本没到达服务端）
+      if (error instanceof TypeError) corsIssue = true;
     }
   }
 
+  // 直连被 CORS 拦截时，自动走同源转发（/api/ai）
+  if (corsIssue) {
+    const relayPath = await detectRelayPath();
+    if (relayPath) {
+      try {
+        const text = await postViaRelay(relayPath, {
+          url: lastEndpoint,
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${settings.apiKey}`,
+          },
+          body: {
+            model: settings.model || DEFAULT_SETTINGS.model,
+            messages,
+            temperature: options.temperature ?? 0.3,
+            max_tokens: options.maxTokens ?? 2000,
+          },
+        });
+        return parseCompletion(text);
+      } catch (error) {
+        throw error;
+      }
+    }
+
+    throw new Error(
+      '浏览器无法直接调用该 AI 接口（被 CORS 拦截），且未检测到本站转发服务。' +
+        '本地请用 `node serve.mjs` 启动，线上请部署 Vercel/Netlify 函数；' +
+        '或换用支持浏览器直连的服务商（如 OpenAI / DeepSeek）。'
+    );
+  }
+
   throw lastError || new Error('AI 请求失败');
+}
+
+/**
+ * 获取服务商可用模型列表（用于设置面板填充模型名）
+ * @returns {Promise<string[]>}
+ */
+export async function fetchModels() {
+  const settings = getSettings();
+  if (!settings.apiKey) throw new Error('请先配置 API Key');
+
+  const url = buildModelsUrl(settings.apiBaseUrl);
+  const headers = { Authorization: `Bearer ${settings.apiKey}` };
+
+  async function parseModels(text) {
+    const data = JSON.parse(text);
+    if (!Array.isArray(data?.data)) throw new Error('模型列表格式不正确');
+    return data.data.map((item) => item?.id).filter(Boolean);
+  }
+
+  try {
+    const response = await fetchWithTimeout(url, { headers });
+    if (!response.ok) {
+      throw new Error(`获取模型列表失败（${response.status}）：${(await response.text()).slice(0, 200)}`);
+    }
+    return await parseModels(await response.text());
+  } catch (error) {
+    // CORS 被拦截时走同源转发
+    if (error instanceof TypeError) {
+      const relayPath = await detectRelayPath();
+      if (relayPath) {
+        const text = await postViaRelay(relayPath, {
+          url,
+          method: 'GET',
+          headers,
+        });
+        return await parseModels(text);
+      }
+    }
+    throw error;
+  }
+}
+
+/**
+ * 测试 AI 连接：发送最小请求，返回模型回复
+ * @returns {Promise<string>}
+ */
+export async function testConnection() {
+  const content = await chat(
+    [{ role: 'user', content: '请只回复两个字：正常' }],
+    { temperature: 0, maxTokens: 20 }
+  );
+  return content;
 }
 
 /** 从模型输出中提取 JSON（兼容 ```json 代码块） */

@@ -301,8 +301,21 @@
           <option value="gpt-3.5-turbo"></option>
           <option value="gpt-4o-mini"></option>
           <option value="gpt-4o"></option>
+          <option value="deepseek-v4-flash"></option>
+          <option value="deepseek-v4-pro"></option>
+          <option value="gpt-5.6-luna"></option>
+          <option value="glm-5.2"></option>
         </datalist>
       </label>
+      <div class="settings-actions">
+        <button id="testAiBtn" class="nav-btn" type="button">🔌 测试连接</button>
+        <button id="fetchModelsBtn" class="nav-btn" type="button">📋 获取模型列表</button>
+      </div>
+      <div id="aiTestResult" class="ai-test-result"></div>
+      <p class="settings-note">
+        部分服务商（如 OpenCode）不允许浏览器跨域直连。应用会自动尝试通过本站
+        <code>/api/ai</code> 转发（本地 <code>node serve.mjs</code> 已内置，Vercel/Netlify 部署见 README）。
+      </p>
 
       <h3>🧠 记忆曲线（生词测验）</h3>
       <label class="settings-field">
