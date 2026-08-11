@@ -1,0 +1,16 @@
+# Local configuration (contains public Supabase keys - optional to commit)
+supabase-config.local.js
+
+# Vercel / Netlify
+.vercel
+.netlify
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Node
+node_modules/
+

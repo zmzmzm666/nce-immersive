@@ -1,0 +1,126 @@
+# 📚 NCE 沉浸式英语学习工具
+
+基于开源项目 [iChochy/NCE](https://github.com/iChochy/NCE)（[在线演示](https://nce.ichochy.com/)）二次开发的个人英语学习工具。在原项目“课文点读 / 中英对照”基础上，扩展了 **查词、生词本、轮盘测验、回译练习、AI 批改** 等模块。
+
+## ✨ 功能总览
+
+- 🔐 **用户认证**：邮箱 + 密码注册/登录（Supabase Auth），数据按用户隔离（RLS）
+- 🎧 **课文点读**：继承原项目的单句点读、双语切换、倍速、循环、深浅主题
+- 🔍 **查词模式**：开启后点击课文中任意英文单词，弹出悬浮查词窗（词性、中文释义、固定搭配），一键加入生词本
+- 📖 **生词本**：卡片流展示（学习中 / 待复习 / 已消灭），支持删除、来源课文与加入时间
+- 🧪 **轮盘式测验**：选择题（英→中）+ 拼写题（中→英），基于简化记忆曲线自动晋级/消灭
+- ✍️ **回译练习**：课文切换为“中文 + 输入框”模式，逐句回译并保存到云端
+- 🤖 **AI 批改**：调用 OpenAI / DeepSeek 兼容 API，按固定格式逐句批改并保存结果
+- ⚙️ **设置面板**：API Key（仅存浏览器）、Base URL、模型、测验参数、数据导入导出
+- 🚀 **本地体验模式**：未配置 Supabase 时自动启用，数据存 localStorage，可离线体验全部功能
+
+## 🚀 快速开始
+
+### 1. 直接体验（本地模式）
+
+项目是纯静态站点，无需安装依赖。任选一种方式启动：
+
+```bash
+# Python
+python -m http.server 8080
+
+# 或 Node
+npx serve .
+```
+
+打开 `http://localhost:8080`，点击 **“🚀 本地体验模式（无需 Supabase）”** 即可使用全部功能。本地模式下数据保存在浏览器 localStorage，仅供体验。
+
+### 2. 配置 Supabase（正式使用，多端同步）
+
+1. 在 [supabase.com](https://supabase.com) 创建免费项目；
+2. 打开 **SQL Editor**，执行 [supabase/schema.sql](supabase/schema.sql)（创建 `profiles`、`vocabulary`、`translation_exercises` 三张表并启用 RLS）；
+3. 打开 **Project Settings → API**，复制 `Project URL` 与 `anon public key`；
+4. 编辑 [js/supabase-config.js](js/supabase-config.js)：
+
+```js
+export const SUPABASE_CONFIG = {
+  url: 'https://你的项目.supabase.co',
+  anonKey: 'eyJ...你的anon公钥',
+};
+```
+
+> 也可以不修改文件，在 `index.html` 的 `<script>` 之前设置：
+>
+> ```html
+> <script>
+>   window.NCE_SUPABASE_URL = 'https://你的项目.supabase.co';
+>   window.NCE_SUPABASE_ANON_KEY = 'eyJ...';
+> </script>
+> ```
+
+5. 刷新页面，用邮箱注册/登录即可。anon key 是公开的（由 RLS 保护数据），可以安全地写在前端。
+
+### 3. 配置 AI 批改 / 查词
+
+登录后进入 **⚙️ 设置**：
+
+- **API Key**：OpenAI 或 DeepSeek 的密钥（仅保存在浏览器 localStorage，经混淆存储，不经过任何服务器）
+- **API Base URL**：默认 `https://api.deepseek.com`，兼容 OpenAI 接口
+- **模型**：如 `deepseek-chat`、`gpt-4o-mini` 等
+
+未配置 AI Key 时，查词会回退到免费在线词典接口；AI 批改按钮会提示先配置 Key。
+
+## 🧠 生词测验机制
+
+- 每个生词初始为 `learning`（学习中），连续答对 **N 次**（默认 3，可在设置中调整）→ 进入 `review`（待复习）
+- 待复习单词在 **间隔 N 小时**（默认 24）后再次出现，答对 → 变为 `eliminated`（已消灭）
+- 任何一次答错 → 连续答对次数归零，重新回到学习中并继续轮盘
+- 测验只包含“学习中”以及“已到复习时间的待复习”单词
+
+## 📁 项目结构
+
+```
+├── index.html                  # 主页面（认证 / 播放器 / 四个功能视图）
+├── css/style.css               # 样式（继承原项目 CSS 变量与设计语言）
+├── js/
+│   ├── main.js                 # 入口
+│   ├── app.js                  # 应用主控（视图切换 / 查词悬浮窗 / Toast）
+│   ├── auth.js                 # 登录注册
+│   ├── data.js                 # 数据服务（Supabase + 本地演示模式）
+│   ├── supabase-config.js      # Supabase URL / anon key 配置
+│   ├── ai.js                   # AI 调用（批改 / 查词 / 设置存储）
+│   ├── dictionary.js           # 查词服务（AI + 在线词典兜底）
+│   ├── vocabulary.js           # 生词本 + 轮盘测验
+│   ├── translation.js          # 回译列表 / 详情 / AI 批改
+│   ├── settings.js             # 设置面板 + 导入导出
+│   ├── ReadingSystem.js        # 原播放器核心（已扩展查词/回译模式）
+│   └── ...                     # 原项目模块
+├── supabase/schema.sql         # 数据库表 + RLS 策略
+└── data.json                   # 课本资源注册（外挂资源站）
+```
+
+## ☁️ 部署
+
+前端为纯静态站点，可部署到任意静态托管：
+
+### Vercel
+
+1. 将本项目推送到 GitHub 私有仓库；
+2. 在 Vercel 中 Import 该仓库（框架选择 **Other**，构建命令留空，输出目录为根目录）；
+3. 如需通过环境变量注入 Supabase 配置，在 Vercel 项目设置中添加：
+   - `NCE_SUPABASE_URL`
+   - `NCE_SUPABASE_ANON_KEY`
+   然后在 `index.html` 的 `<script>` 前通过服务端注入（或直接在 `supabase-config.js` 填写）。
+
+### Netlify
+
+同上：Build command 留空，Publish directory 为 `/`。
+
+## 🔒 安全说明
+
+- 所有用户数据由 Supabase **行级安全策略（RLS）** 保护，不同用户完全隔离；
+- API Key 由用户自行配置，**仅保存在其浏览器**，前端直接调用大模型 API，不经过任何自建后端；
+- 纯前端无法做到真正的“加密存储”，本项目对 API Key 做 XOR + Base64 混淆，避免明文直存，请勿在共享设备上使用。
+
+## 📜 版权与致谢
+
+- 原项目：[iChochy/NCE](https://github.com/iChochy/NCE)，MIT License，作者 iChochy
+- 音频资源来自 [tangx/New-Concept-English](https://github.com/tangx/New-Concept-English)
+- 中文字幕由原项目使用 Gemini AI 生成
+- 本项目仅供个人学习研究使用，非商业用途，请支持正版教材
+

@@ -1,0 +1,252 @@
+/**
+ * AI 服务
+ * 前端直接调用 OpenAI 兼容的 Chat Completions API（OpenAI / DeepSeek 等），
+ * API Key 仅保存在用户浏览器 localStorage（混淆存储），不经过任何自建后端。
+ *
+ * @module ai
+ */
+
+const SETTINGS_KEY = 'nce.settings';
+
+export const DEFAULT_SETTINGS = {
+  apiKey: '',
+  apiBaseUrl: 'https://api.deepseek.com',
+  model: 'deepseek-chat',
+  consecutiveCorrectThreshold: 3,
+  reviewIntervalHours: 24,
+};
+
+/**
+ * 简单的可逆混淆（非加密）。
+ * 纯前端应用无法真正“加密”密钥——任何存到浏览器的数据用户自己都能读取，
+ * 这里用 XOR + Base64 避免明文直存，防止误触/截屏泄露。
+ */
+const OBFUSCATE_SALT = 'nce-immersive-2026';
+
+export function obfuscate(value) {
+  if (!value) return '';
+  const text = String(value);
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i) ^ OBFUSCATE_SALT.charCodeAt(i % OBFUSCATE_SALT.length);
+    out += String.fromCharCode(code);
+  }
+  try {
+    return btoa(unescape(encodeURIComponent(out)));
+  } catch (error) {
+    return btoa(out);
+  }
+}
+
+export function deobfuscate(value) {
+  if (!value) return '';
+  try {
+    const decoded = decodeURIComponent(escape(atob(value)));
+    let out = '';
+    for (let i = 0; i < decoded.length; i++) {
+      const code = decoded.charCodeAt(i) ^ OBFUSCATE_SALT.charCodeAt(i % OBFUSCATE_SALT.length);
+      out += String.fromCharCode(code);
+    }
+    return out;
+  } catch (error) {
+    return '';
+  }
+}
+
+export function getSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      apiKey: parsed.apiKey ? deobfuscate(parsed.apiKey) : '',
+    };
+  } catch (error) {
+    console.error('Failed to load settings:', error);
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(settings) {
+  const next = {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    apiKey: settings.apiKey ? obfuscate(settings.apiKey) : '',
+  };
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    return true;
+  } catch (error) {
+    console.error('Failed to save settings:', error);
+    return false;
+  }
+}
+
+export function hasApiKey() {
+  return Boolean(getSettings().apiKey);
+}
+
+/** 规范化 base URL，并返回候选 API 端点 */
+function buildEndpoints(baseUrl) {
+  const base = String(baseUrl || DEFAULT_SETTINGS.apiBaseUrl).trim().replace(/\/+$/, '');
+  if (base.endsWith('/chat/completions')) {
+    return [base];
+  }
+  if (base.endsWith('/v1')) {
+    return [`${base}/chat/completions`];
+  }
+  return [`${base}/v1/chat/completions`, `${base}/chat/completions`];
+}
+
+/**
+ * 调用 Chat Completions API
+ * @param {Array} messages - [{role, content}]
+ * @param {Object} [options]
+ * @returns {Promise<string>} 模型回复文本
+ */
+export async function chat(messages, options = {}) {
+  const settings = getSettings();
+  if (!settings.apiKey) {
+    throw new Error('请先在设置中配置 API Key');
+  }
+
+  const endpoints = buildEndpoints(settings.apiBaseUrl);
+  let lastError = null;
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${settings.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: settings.model || DEFAULT_SETTINGS.model,
+          messages,
+          temperature: options.temperature ?? 0.3,
+          max_tokens: options.maxTokens ?? 2000,
+        }),
+      });
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        lastError = new Error(`AI 请求失败（${response.status}）：${body.slice(0, 300)}`);
+        if (response.status === 401 || response.status === 403) break;
+        if (response.status === 404) continue;
+        break;
+      }
+
+      const data = await response.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (!content) throw new Error('AI 返回内容为空');
+      return content;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError || new Error('AI 请求失败');
+}
+
+/** 从模型输出中提取 JSON（兼容 ```json 代码块） */
+export function extractJSON(text) {
+  if (!text) return null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fenced ? fenced[1] : text;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) return null;
+  try {
+    return JSON.parse(candidate.slice(start, end + 1));
+  } catch (error) {
+    return null;
+  }
+}
+
+// =========================================================================
+// AI 批改
+// =========================================================================
+
+export const CORRECTION_SYSTEM_PROMPT = `你是一位严厉但专业的英语语法教练。用户正在通过"回译法"学习英语，即看着中文译文，自己翻译成英文。
+
+现在给你三段内容：
+1. 中文原文（逐句）
+2. 用户回译的英文（逐句）
+3. 标准英文原文（逐句）
+
+请按以下格式逐句输出批改结果：
+---
+句子 1：
+用户译文：xxx
+标准原文：xxx
+错误类型：[语法错误 / 用词不当 / 语序问题 / 介词搭配 / 时态错误]
+错误分析：用中文说明为什么错，以及正确的写法为什么更地道
+修改建议：给出正确的写法
+---
+句子 2：
+...（以此类推）
+
+最后，给出一个**总体评价**（50字以内），指出用户最需要加强的一个方面（如"注意过去时态"）。
+
+注意：如果某句完全正确，请直接输出"✅ 完全正确"，不需要强行挑错。`;
+
+export async function generateCorrection({ chinese, userEnglish, standardEnglish }) {
+  const userContent = [
+    '1. 中文原文（逐句）：',
+    JSON.stringify(chinese, null, 2),
+    '',
+    '2. 用户回译的英文（逐句）：',
+    JSON.stringify(userEnglish, null, 2),
+    '',
+    '3. 标准英文原文（逐句）：',
+    JSON.stringify(standardEnglish, null, 2),
+  ].join('\n');
+
+  const result = await chat(
+    [
+      { role: 'system', content: CORRECTION_SYSTEM_PROMPT },
+      { role: 'user', content: userContent },
+    ],
+    { temperature: 0.3, maxTokens: 3000 }
+  );
+  return result;
+}
+
+// =========================================================================
+// AI 查词
+// =========================================================================
+
+const LOOKUP_SYSTEM_PROMPT = `你是一本严谨的英汉词典。用户会给出一个英文单词，请返回严格的 JSON，不要输出任何其他内容。格式如下：
+{
+  "word": "英文单词",
+  "phonetic": "音标（可空字符串）",
+  "pos": "词性，如 n. / v. / adj. / adv. 等",
+  "meaning": "中文释义，1-3 条，用分号分隔",
+  "phrases": [
+    { "phrase": "固定搭配或短语", "meaning": "中文释义", "example": "英文例句" }
+  ]
+}
+如果单词不存在，返回 {"word":"...","phonetic":"","pos":"","meaning":"未找到该单词","phrases":[]}`;
+
+export async function lookupWordWithAI(word) {
+  const result = await chat(
+    [
+      { role: 'system', content: LOOKUP_SYSTEM_PROMPT },
+      { role: 'user', content: `请查词：${word}` },
+    ],
+    { temperature: 0.2, maxTokens: 800 }
+  );
+  const parsed = extractJSON(result);
+  if (!parsed) {
+    throw new Error('AI 返回格式无法解析');
+  }
+  return {
+    word: parsed.word || word,
+    phonetic: parsed.phonetic || '',
+    pos: parsed.pos || '',
+    meaning: parsed.meaning || '',
+    phrases: Array.isArray(parsed.phrases) ? parsed.phrases : [],
+  };
+}

@@ -1,0 +1,23 @@
+{
+  "name": "新概念英语 · 沉浸学习",
+  "short_name": "新概念英语",
+  "description": "新概念英语沉浸式学习工具：课文点读、双语对照、查词、生词本、回译练习与 AI 批改。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone", "minimal-ui", "browser"],
+  "orientation": "any",
+  "theme_color": "#f7f3ee",
+  "background_color": "#f7f3ee",
+  "categories": ["education", "music"],
+  "icons": [
+    {
+      "src": "apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

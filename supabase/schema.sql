@@ -1,0 +1,108 @@
+-- ============================================================
+-- NCE 沉浸式英语学习工具 - Supabase Schema
+-- 在 Supabase Dashboard -> SQL Editor 中依次执行本文件即可。
+-- 执行后，所有表自动启用 RLS，只有登录用户能访问自己的数据。
+-- ============================================================
+
+-- 1) profiles：用户资料表（一条记录对应一个 auth 用户）
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  username text not null default '',
+  created_at timestamptz not null default now()
+);
+
+alter table public.profiles enable row level security;
+
+-- 注册时自动创建 profile（如果客户端漏插也不会丢）
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  insert into public.profiles (id, username)
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data ->> 'username', split_part(new.email, '@', 1))
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- profiles RLS：仅本人可见/修改
+create policy "profiles_select_own" on public.profiles
+  for select using (auth.uid() = id);
+
+create policy "profiles_insert_own" on public.profiles
+  for insert with check (auth.uid() = id);
+
+create policy "profiles_update_own" on public.profiles
+  for update using (auth.uid() = id) with check (auth.uid() = id);
+
+-- 2) vocabulary：生词本
+create table if not exists public.vocabulary (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  word text not null,
+  meaning text not null default '',
+  source_lesson text not null default '',
+  added_at timestamptz not null default now(),
+  status text not null default 'learning'
+    check (status in ('learning', 'review', 'eliminated')),
+  consecutive_correct int not null default 0,
+  last_reviewed_at timestamptz,
+  eliminated_at timestamptz
+);
+
+create index if not exists vocabulary_user_idx on public.vocabulary (user_id, status);
+
+alter table public.vocabulary enable row level security;
+
+create policy "vocabulary_select_own" on public.vocabulary
+  for select using (auth.uid() = user_id);
+
+create policy "vocabulary_insert_own" on public.vocabulary
+  for insert with check (auth.uid() = user_id);
+
+create policy "vocabulary_update_own" on public.vocabulary
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "vocabulary_delete_own" on public.vocabulary
+  for delete using (auth.uid() = user_id);
+
+-- 3) translation_exercises：回译练习记录
+create table if not exists public.translation_exercises (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  lesson_id text not null,
+  lesson_title text not null default '',
+  completed_at timestamptz not null default now(),
+  user_translations jsonb not null default '[]'::jsonb,
+  ai_feedback jsonb
+);
+
+create index if not exists translation_user_idx on public.translation_exercises (user_id, completed_at desc);
+
+alter table public.translation_exercises enable row level security;
+
+create policy "translation_select_own" on public.translation_exercises
+  for select using (auth.uid() = user_id);
+
+create policy "translation_insert_own" on public.translation_exercises
+  for insert with check (auth.uid() = user_id);
+
+create policy "translation_update_own" on public.translation_exercises
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "translation_delete_own" on public.translation_exercises
+  for delete using (auth.uid() = user_id);
+
+-- 4) 可选：允许通过服务端生成 UUID 的扩展（Supabase 默认已启用）
+-- 不需要额外操作。
+

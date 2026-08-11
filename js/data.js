@@ -1,0 +1,450 @@
+/**
+ * 数据服务层
+ * - Supabase 模式：正式后端（PostgreSQL + RLS），多端数据互通
+ * - 本地演示模式：未配置 Supabase 时自动启用，数据存 localStorage
+ *
+ * @module data
+ */
+
+import { isSupabaseConfigured, SUPABASE_CONFIG } from './supabase-config.js';
+
+const LOCAL_KEYS = {
+  session: 'nce.local.session',
+  profile: 'nce.local.profile',
+  vocabulary: 'nce.local.vocabulary',
+  translations: 'nce.local.translations',
+};
+
+const LOCAL_USER_ID = 'local-user';
+
+function readLocalJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (error) {
+    console.error(`Failed to read local data (${key}):`, error);
+    return fallback;
+  }
+}
+
+function writeLocalJSON(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    console.error(`Failed to write local data (${key}):`, error);
+    return false;
+  }
+}
+
+function nowISO() {
+  return new Date().toISOString();
+}
+
+export class DataService {
+  constructor() {
+    this.mode = isSupabaseConfigured() ? 'supabase' : 'local';
+    this.client = null;
+    this.user = null;
+  }
+
+  /** 初始化并返回当前会话用户（未登录时为 null） */
+  async init() {
+    if (this.mode === 'local') {
+      const session = readLocalJSON(LOCAL_KEYS.session, null);
+      if (session) {
+        this.user = { id: LOCAL_USER_ID, email: session.email, username: session.username };
+      }
+      return { mode: this.mode, user: this.user };
+    }
+
+    try {
+      const client = await this.getSupabaseClient();
+      const { data } = await client.auth.getSession();
+      const session = data?.session;
+      if (session?.user) {
+        const profile = await this.fetchProfile(session.user.id);
+        this.user = {
+          id: session.user.id,
+          email: session.user.email,
+          username: profile?.username || session.user.email?.split('@')[0] || '用户',
+        };
+      } else {
+        this.user = null;
+      }
+    } catch (error) {
+      console.error('Failed to restore Supabase session:', error);
+      this.user = null;
+    }
+    return { mode: this.mode, user: this.user };
+  }
+
+  /** 动态加载 Supabase SDK（仅在使用正式后端时引入，避免 CDN 阻塞本地模式） */
+  async getSupabaseClient() {
+    if (this.client) return this.client;
+    try {
+      const { createClient } = await import(
+        'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2'
+      );
+      this.client = createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey, {
+        auth: { persistSession: true, autoRefreshToken: true },
+      });
+      return this.client;
+    } catch (error) {
+      throw new Error('Supabase SDK 加载失败，请检查网络后重试。');
+    }
+  }
+
+  async fetchProfile(userId) {
+    try {
+      const client = await this.getSupabaseClient();
+      const { data, error } = await client
+        .from('profiles')
+        .select('id, username')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) throw error;
+      return data || null;
+    } catch (error) {
+      console.error('Failed to fetch profile:', error);
+      return null;
+    }
+  }
+
+  // =========================================================================
+  // 认证
+  // =========================================================================
+
+  async signUp({ email, password, username }) {
+    if (this.mode === 'local') {
+      const existing = readLocalJSON(LOCAL_KEYS.profile, null);
+      if (existing) {
+        throw new Error('本地演示模式已存在账号，请直接登录或清空浏览器数据。');
+      }
+      const profile = { email, username: username || email.split('@')[0], createdAt: nowISO() };
+      writeLocalJSON(LOCAL_KEYS.profile, profile);
+      writeLocalJSON(LOCAL_KEYS.vocabulary, []);
+      writeLocalJSON(LOCAL_KEYS.translations, []);
+      this.user = { id: LOCAL_USER_ID, email, username: profile.username };
+      writeLocalJSON(LOCAL_KEYS.session, { email, username: profile.username });
+      return { user: this.user };
+    }
+
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client.auth.signUp({
+      email,
+      password,
+      options: { data: { username } },
+    });
+    if (error) throw error;
+
+    const authUser = data.user;
+    if (!authUser) throw new Error('注册失败，请稍后重试。');
+
+    // 立即写入 profile（同时依赖数据库触发器兜底）
+    if (data.session) {
+      await client.from('profiles').upsert(
+        { id: authUser.id, username },
+        { onConflict: 'id' }
+      );
+      this.user = {
+        id: authUser.id,
+        email: authUser.email,
+        username,
+      };
+      return { user: this.user };
+    }
+
+    // 邮箱确认模式：注册成功但未自动登录
+    return { confirmationRequired: true, email };
+  }
+
+  async signIn({ email, password }) {
+    if (this.mode === 'local') {
+      const profile = readLocalJSON(LOCAL_KEYS.profile, null);
+      if (!profile) {
+        throw new Error('本地演示模式尚未注册账号，请先注册。');
+      }
+      if (profile.email !== email) {
+        throw new Error('邮箱与本地账号不匹配。');
+      }
+      // 本地模式密码仅做基础校验：注册时未保存明文密码
+      this.user = { id: LOCAL_USER_ID, email, username: profile.username };
+      writeLocalJSON(LOCAL_KEYS.session, { email, username: profile.username });
+      return { user: this.user };
+    }
+
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    const authUser = data.user;
+    const profile = await this.fetchProfile(authUser.id);
+    this.user = {
+      id: authUser.id,
+      email: authUser.email,
+      username: profile?.username || authUser.email?.split('@')[0] || '用户',
+    };
+    return { user: this.user };
+  }
+
+  async signOut() {
+    if (this.mode === 'local') {
+      // 本地演示模式不清理数据，仅退出登录
+      localStorage.removeItem(LOCAL_KEYS.session);
+      this.user = null;
+      return;
+    }
+    const client = await this.getSupabaseClient();
+    await client.auth.signOut();
+    this.user = null;
+  }
+
+  async getSession() {
+    if (this.mode === 'local') {
+      return this.user
+        ? { user: this.user }
+        : null;
+    }
+    try {
+      const client = await this.getSupabaseClient();
+      const { data } = await client.auth.getSession();
+      if (data?.session?.user) {
+        const profile = await this.fetchProfile(data.session.user.id);
+        return {
+          user: {
+            id: data.session.user.id,
+            email: data.session.user.email,
+            username: profile?.username || data.session.user.email?.split('@')[0] || '用户',
+          },
+        };
+      }
+      return null;
+    } catch (error) {
+      console.error('Failed to get session:', error);
+      return null;
+    }
+  }
+
+  /** 直接进入本地演示模式（无需注册） */
+  async enterDemoMode() {
+    if (this.mode !== 'local') {
+      throw new Error('已配置 Supabase，请使用邮箱注册/登录。');
+    }
+    const session = {
+      email: 'local@demo.local',
+      username: '本地用户',
+      demo: true,
+    };
+    writeLocalJSON(LOCAL_KEYS.session, session);
+    writeLocalJSON(LOCAL_KEYS.vocabulary, readLocalJSON(LOCAL_KEYS.vocabulary, []));
+    writeLocalJSON(LOCAL_KEYS.translations, readLocalJSON(LOCAL_KEYS.translations, []));
+    this.user = { id: LOCAL_USER_ID, email: session.email, username: session.username };
+    return this.user;
+  }
+
+  // =========================================================================
+  // 生词本
+  // =========================================================================
+
+  async listVocabulary() {
+    if (this.mode === 'local') {
+      return readLocalJSON(LOCAL_KEYS.vocabulary, []);
+    }
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('vocabulary')
+      .select('*')
+      .order('added_at', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  async addVocabulary(entry) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.vocabulary, []);
+      const exists = rows.some(
+        (row) => row.word.toLowerCase() === String(entry.word).toLowerCase()
+      );
+      if (exists) {
+        throw new Error('该单词已在生词本中。');
+      }
+      const row = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random()}`,
+        user_id: LOCAL_USER_ID,
+        word: entry.word,
+        meaning: entry.meaning || '',
+        source_lesson: entry.source_lesson || '',
+        added_at: entry.added_at || nowISO(),
+        status: 'learning',
+        consecutive_correct: 0,
+        last_reviewed_at: null,
+        eliminated_at: null,
+      };
+      rows.unshift(row);
+      writeLocalJSON(LOCAL_KEYS.vocabulary, rows);
+      return row;
+    }
+
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('vocabulary')
+      .insert({
+        word: entry.word,
+        meaning: entry.meaning || '',
+        source_lesson: entry.source_lesson || '',
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  async updateVocabulary(id, patch) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.vocabulary, []);
+      const index = rows.findIndex((row) => row.id === id);
+      if (index === -1) throw new Error('未找到该生词。');
+      rows[index] = { ...rows[index], ...patch };
+      writeLocalJSON(LOCAL_KEYS.vocabulary, rows);
+      return rows[index];
+    }
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('vocabulary')
+      .update(patch)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  async removeVocabulary(id) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.vocabulary, []);
+      writeLocalJSON(
+        LOCAL_KEYS.vocabulary,
+        rows.filter((row) => row.id !== id)
+      );
+      return;
+    }
+    const client = await this.getSupabaseClient();
+    const { error } = await client.from('vocabulary').delete().eq('id', id);
+    if (error) throw error;
+  }
+
+  // =========================================================================
+  // 回译练习
+  // =========================================================================
+
+  async listTranslations() {
+    if (this.mode === 'local') {
+      return readLocalJSON(LOCAL_KEYS.translations, []);
+    }
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('translation_exercises')
+      .select('*')
+      .order('completed_at', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+
+  async addTranslation(record) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.translations, []);
+      const row = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random()}`,
+        user_id: LOCAL_USER_ID,
+        lesson_id: record.lesson_id,
+        lesson_title: record.lesson_title || '',
+        completed_at: record.completed_at || nowISO(),
+        user_translations: record.user_translations || [],
+        ai_feedback: record.ai_feedback || null,
+      };
+      rows.unshift(row);
+      writeLocalJSON(LOCAL_KEYS.translations, rows);
+      return row;
+    }
+
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('translation_exercises')
+      .insert({
+        lesson_id: record.lesson_id,
+        lesson_title: record.lesson_title || '',
+        user_translations: record.user_translations || [],
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  async updateTranslation(id, patch) {
+    if (this.mode === 'local') {
+      const rows = readLocalJSON(LOCAL_KEYS.translations, []);
+      const index = rows.findIndex((row) => row.id === id);
+      if (index === -1) throw new Error('未找到该回译记录。');
+      rows[index] = { ...rows[index], ...patch };
+      writeLocalJSON(LOCAL_KEYS.translations, rows);
+      return rows[index];
+    }
+    const client = await this.getSupabaseClient();
+    const { data, error } = await client
+      .from('translation_exercises')
+      .update(patch)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  // =========================================================================
+  // 数据导入 / 导出
+  // =========================================================================
+
+  async exportAllData() {
+    const [vocabulary, translations] = await Promise.all([
+      this.listVocabulary(),
+      this.listTranslations(),
+    ]);
+    return {
+      version: 1,
+      exportedAt: nowISO(),
+      user: this.user,
+      vocabulary,
+      translations,
+    };
+  }
+
+  async replaceAllData({ vocabulary = [], translations = [] }) {
+    if (this.mode === 'local') {
+      writeLocalJSON(LOCAL_KEYS.vocabulary, vocabulary);
+      writeLocalJSON(LOCAL_KEYS.translations, translations);
+      return;
+    }
+
+    const client = await this.getSupabaseClient();
+    const userId = this.user?.id;
+    if (!userId) throw new Error('请先登录。');
+
+    await client.from('vocabulary').delete().eq('user_id', userId);
+    await client.from('translation_exercises').delete().eq('user_id', userId);
+
+    const vocabRows = vocabulary.map(({ id, user_id, ...rest }) => rest);
+    const translationRows = translations.map(({ id, user_id, ...rest }) => rest);
+
+    if (vocabRows.length) {
+      const { error: vErr } = await client.from('vocabulary').insert(vocabRows);
+      if (vErr) throw vErr;
+    }
+    if (translationRows.length) {
+      const { error: tErr } = await client.from('translation_exercises').insert(translationRows);
+      if (tErr) throw tErr;
+    }
+  }
+}
+
+export const dataService = new DataService();

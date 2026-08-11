@@ -1,0 +1,408 @@
+/**
+ * NCE 沉浸学习 - 浏览器冒烟测试
+ * 启动无头 Chrome，通过 DevTools 协议验证核心流程。
+ * 用法：node scripts/smoke-test.mjs [baseUrl]
+ */
+
+import { spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const CHROME = process.env.CHROME_PATH
+  || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const DEBUG_PORT = 9223;
+const BASE_URL = process.argv[2] || 'http://127.0.0.1:8787/';
+const SHOT_DIR = resolve(process.env.NCE_SHOT_DIR || join(tmpdir(), 'nce-shots'));
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForJson(url, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.json();
+    } catch {}
+    await sleep(300);
+  }
+  throw new Error(`Timed out waiting for ${url}`);
+}
+
+class CDP {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.id = 0;
+    this.pending = new Map();
+    this.listeners = new Map();
+    this.errors = [];
+    this.ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.id) {
+        const p = this.pending.get(msg.id);
+        if (p) {
+          this.pending.delete(msg.id);
+          msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result);
+        }
+        return;
+      }
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params.exceptionDetails;
+        this.errors.push(d?.exception?.description || d?.text || 'exception');
+      }
+      if (msg.method === 'Log.entryAdded' && msg.params.entry?.level === 'error') {
+        this.errors.push(msg.params.entry.text);
+      }
+      if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
+        this.errors.push(text);
+      }
+      const handlers = this.listeners.get(msg.method) || [];
+      handlers.forEach((fn) => fn(msg.params));
+    });
+  }
+
+  async open() {
+    if (this.ws.readyState === WebSocket.OPEN) return;
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+  }
+
+  send(method, params = {}) {
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  on(method, fn) {
+    const list = this.listeners.get(method) || [];
+    list.push(fn);
+    this.listeners.set(method, list);
+  }
+
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(res.exceptionDetails.text || 'evaluate failed');
+    }
+    return res.result?.value;
+  }
+}
+
+function assert(condition, label) {
+  console.log(`${condition ? '✅' : '❌'} ${label}`);
+  if (!condition) process.exitCode = 1;
+}
+
+async function waitForEval(cdp, expression, timeoutMs = 15000, interval = 400) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const value = await cdp.eval(expression);
+    if (value) return value;
+    await sleep(interval);
+  }
+  return null;
+}
+
+async function shot(cdp, file) {
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  mkdirSync(SHOT_DIR, { recursive: true });
+  writeFileSync(join(SHOT_DIR, file), Buffer.from(data, 'base64'));
+  console.log(`📸 ${file} -> ${join(SHOT_DIR, file)}`);
+}
+
+const profileDir = mkdtempSync(join(tmpdir(), 'nce-smoke-'));
+const chrome = spawn(CHROME, [
+  `--remote-debugging-port=${DEBUG_PORT}`,
+  `--user-data-dir=${profileDir}`,
+  '--headless=new',
+  '--disable-gpu',
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--window-size=1440,900',
+  'about:blank',
+], { stdio: 'ignore' });
+
+let cdp;
+try {
+  await waitForJson(`http://127.0.0.1:${DEBUG_PORT}/json/version`);
+  const tab = await fetch(
+    `http://127.0.0.1:${DEBUG_PORT}/json/new?${encodeURIComponent('about:blank')}`,
+    { method: 'PUT' }
+  ).then((r) => r.json());
+
+  cdp = new CDP(tab.webSocketDebuggerUrl);
+  await cdp.open();
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  await cdp.send('Log.enable');
+
+  await cdp.send('Page.navigate', { url: BASE_URL });
+  await sleep(3500);
+
+  const loadedModules = await cdp.eval(
+    `performance.getEntriesByType('resource').map(e => e.name).filter(n => n.includes('.js'))`
+  );
+  console.log('ℹ️ 已加载 JS 模块：');
+  loadedModules.forEach((name) => console.log('   -', name.replace(BASE_URL, '')));
+
+  // 1) 认证界面
+  const authVisible = await cdp.eval(
+    `!document.getElementById('authScreen').classList.contains('hidden')`
+  );
+  assert(authVisible, '认证界面可见');
+  await shot(cdp, '01-auth.png');
+
+  // 2) 进入本地演示模式
+  await cdp.eval(`document.getElementById('demoModeBtn').click()`);
+  await sleep(4000);
+  const authMessage = await cdp.eval(`document.getElementById('authMessage').textContent`);
+  const appHidden = await cdp.eval(`document.getElementById('app').classList.contains('hidden')`);
+  const localKeys = await cdp.eval(`Object.keys(localStorage)`);
+  console.log(`ℹ️ authMessage: ${authMessage}`);
+  console.log(`ℹ️ appHidden: ${appHidden}`);
+  console.log(`ℹ️ localStorage keys: ${localKeys.join(', ')}`);
+  if (cdp.errors.length) {
+    console.log('⚠️ 页面错误：');
+    cdp.errors.slice(0, 8).forEach((err) => console.log('   -', err));
+  }
+  const appVisible = await cdp.eval(
+    `!document.getElementById('app').classList.contains('hidden')`
+  );
+  assert(appVisible, '点击本地体验模式后进入主应用');
+
+  const userName = await cdp.eval(`document.getElementById('userName').textContent`);
+  assert(userName === '本地用户', `用户名显示为“${userName}”`);
+
+  const unitItems = await cdp.eval(`document.querySelectorAll('#unitListContainer .unit-item').length`);
+  console.log(`ℹ️ 单元列表数量：${unitItems}`);
+
+  const lessonLabel = await cdp.eval(`document.getElementById('currentLessonLabel').textContent`);
+  console.log(`ℹ️ 当前课文：${lessonLabel}`);
+  await shot(cdp, '02-player.png');
+
+  // 3) 生词本视图
+  await cdp.eval(`document.getElementById('vocabNavBtn').click()`);
+  await sleep(800);
+  const vocabVisible = await cdp.eval(
+    `!document.getElementById('vocabView').classList.contains('hidden')`
+  );
+  assert(vocabVisible, '生词本视图可切换');
+
+  // 4) 设置视图
+  await cdp.eval(`document.getElementById('settingsNavBtn').click()`);
+  await sleep(500);
+  const settingsVisible = await cdp.eval(
+    `!document.getElementById('settingsView').classList.contains('hidden')`
+  );
+  assert(settingsVisible, '设置视图可切换');
+  const modelValue = await cdp.eval(`document.getElementById('modelInput').value`);
+  assert(modelValue === 'deepseek-chat', `设置默认模型为 deepseek-chat（实际 ${modelValue}）`);
+  await shot(cdp, '03-settings.png');
+
+  // 5) 回译列表视图
+  await cdp.eval(`document.getElementById('translationsNavBtn').click()`);
+  await sleep(500);
+  const transVisible = await cdp.eval(
+    `!document.getElementById('translationsView').classList.contains('hidden')`
+  );
+  assert(transVisible, '回译练习列表可切换');
+
+  // 6) 点击标题返回默认视图
+  await cdp.eval(`document.getElementById('appTitle').click()`);
+  await sleep(500);
+  const playerVisible = await cdp.eval(
+    `!document.getElementById('playerView').classList.contains('hidden')`
+  );
+  assert(playerVisible, '点击标题返回课文视图');
+
+  // 7) 查词模式开关
+  await cdp.eval(`document.getElementById('wordLookupToggle').click()`);
+  await sleep(500);
+  const lookupActive = await cdp.eval(
+    `document.getElementById('wordLookupToggle').classList.contains('active')`
+  );
+  assert(lookupActive, '查词模式开关可开启');
+  const tokens = await cdp.eval(`document.querySelectorAll('.word-token').length`);
+  console.log(`ℹ️ 查词模式下的可点击单词数：${tokens}`);
+  await shot(cdp, '04-lookup-mode.png');
+
+  // 8) 回译练习模式
+  await cdp.eval(`document.getElementById('wordLookupToggle').click()`);
+  await cdp.eval(`document.getElementById('backTranslateBtn').click()`);
+  await sleep(500);
+  const btMode = await cdp.eval(`document.querySelectorAll('.bt-sentence').length`);
+  assert(btMode > 0, `回译练习模式可进入（${btMode} 个句子）`);
+  const saveVisible = await cdp.eval(
+    `!document.getElementById('saveBackTranslateBtn').closest('#backTranslateActions').classList.contains('hidden')`
+  );
+  assert(saveVisible, '完成回译按钮可见');
+  await shot(cdp, '05-back-translate.png');
+
+  // 9) 填一句并保存
+  await cdp.eval(`
+    const input = document.querySelector('.bt-input');
+    input.value = 'Hello world test sentence.';
+    input.dispatchEvent(new Event('input'));
+  `);
+  await cdp.eval(`document.getElementById('saveBackTranslateBtn').click()`);
+  await sleep(1200);
+  const savedToast = await cdp.eval(
+    `Array.from(document.querySelectorAll('.toast')).some(t => t.textContent.includes('回译已保存'))`
+  );
+  assert(savedToast, '回译保存成功提示');
+  await shot(cdp, '06-saved.png');
+
+  // 10) 回译列表应有 1 条记录
+  await cdp.eval(`document.getElementById('translationsNavBtn').click()`);
+  await sleep(800);
+  const itemCount = await cdp.eval(`document.querySelectorAll('.translation-item').length`);
+  assert(itemCount >= 1, `回译列表显示记录（${itemCount} 条）`);
+
+  // 详情页
+  await cdp.eval(`document.querySelector('[data-action="detail"]').click()`);
+  await sleep(500);
+  const detailVisible = await cdp.eval(
+    `!document.getElementById('translationDetailView').classList.contains('hidden')`
+  );
+  assert(detailVisible, '回译详情页可打开');
+  await shot(cdp, '07-detail.png');
+
+  // 11) AI 批错未配置 Key 时应提示
+  await cdp.eval(`document.querySelector('[data-action="feedback"]').click()`);
+  await sleep(600);
+  const keyHint = await cdp.eval(
+    `Array.from(document.querySelectorAll('.toast')).some(t => t.textContent.includes('配置API Key'))`
+  );
+  assert(keyHint, '未配置 API Key 时 AI 批错给出提示');
+
+  // 12) 设置保存 / 持久化 / API Key 混淆
+  await cdp.eval(`document.getElementById('settingsNavBtn').click()`);
+  await sleep(500);
+  await cdp.eval(`
+    document.getElementById('apiKeyInput').value = 'sk-test-secret';
+    document.getElementById('modelInput').value = 'gpt-4o-mini';
+    document.getElementById('thresholdInput').value = '1';
+    document.getElementById('saveSettingsBtn').click();
+  `);
+  await sleep(500);
+  const rawKeyLeak = await cdp.eval(`localStorage.getItem('nce.settings').includes('sk-test-secret')`);
+  assert(!rawKeyLeak, 'API Key 不以明文存储在 localStorage');
+  const storedModel = await cdp.eval(`JSON.parse(localStorage.getItem('nce.settings')).model`);
+  assert(storedModel === 'gpt-4o-mini', '设置保存后可恢复（模型 gpt-4o-mini）');
+
+  // 13) 查词弹窗 + 加入生词本
+  await cdp.eval(`document.getElementById('appTitle').click()`);
+  await sleep(600);
+  await cdp.eval(`document.getElementById('wordLookupToggle').click()`);
+  await sleep(400);
+  await cdp.eval(`document.querySelector('.word-token').click()`);
+  const popupVisible = await cdp.eval(`!document.getElementById('wordPopup').classList.contains('hidden')`);
+  assert(popupVisible, '点击单词弹出查词窗');
+  const popupWord = await waitForEval(
+    cdp,
+    `document.querySelector('#wordPopup .word-popup-head h3')?.textContent || ''`,
+    18000
+  );
+  console.log(`ℹ️ 查词结果：${popupWord}`);
+  await shot(cdp, '08-word-popup.png');
+
+  const addBtnExists = await waitForEval(cdp, `Boolean(document.getElementById('addVocabBtn'))`, 8000);
+  assert(addBtnExists, '查词窗包含“加入生词本”按钮');
+  if (addBtnExists) {
+    await cdp.eval(`document.getElementById('addVocabBtn').click()`);
+    await sleep(900);
+    const addedToast = await cdp.eval(
+      `Array.from(document.querySelectorAll('.toast')).some(t => t.textContent.includes('加入生词本'))`
+    );
+    assert(addedToast, '单词成功加入生词本');
+  }
+
+  // 14) 生词测验全流程（阈值=1，答对一次即进入待复习并完成）
+  await cdp.eval(`document.getElementById('vocabNavBtn').click()`);
+  await sleep(800);
+  const vocabCardCount = await cdp.eval(`document.querySelectorAll('.vocab-card').length`);
+  assert(vocabCardCount >= 1, `生词本卡片显示（${vocabCardCount} 张）`);
+  await cdp.eval(`document.getElementById('startQuizBtn').click()`);
+  await sleep(800);
+  const quizVisible = await cdp.eval(`!document.getElementById('quizView').classList.contains('hidden')`);
+  assert(quizVisible, '测验视图可进入');
+
+  const hasChoice = await cdp.eval(`Boolean(document.querySelector('.quiz-choice'))`);
+  const hasSpelling = await cdp.eval(`Boolean(document.querySelector('#spellingInput'))`);
+  if (hasChoice) {
+    await cdp.eval(`document.querySelector('.quiz-choice[data-correct="true"]').click()`);
+  } else if (hasSpelling) {
+    const meaning = await cdp.eval(`document.querySelector('.quiz-meaning')?.textContent || ''`);
+    // 拼写题需要输入正确单词；从生词本取词
+    const vocabWord = await cdp.eval(`document.querySelector('.vocab-word')?.textContent || ''`);
+    await cdp.eval(`
+      document.querySelector('#spellingInput').value = '${String(vocabWord).replace(/'/g, "\\'")}';
+      document.querySelector('#spellingSubmitBtn').click();
+    `);
+    console.log(`ℹ️ 拼写题：${meaning} -> ${vocabWord}`);
+  }
+  const nextBtnReady = await waitForEval(
+    cdp,
+    `document.querySelector('.quiz-next') && !document.querySelector('.quiz-next').classList.contains('hidden')`,
+    8000
+  );
+  if (nextBtnReady) {
+    await cdp.eval(`document.querySelector('.quiz-next').click()`);
+  }
+  const quizComplete = await waitForEval(cdp, `Boolean(document.querySelector('.quiz-complete'))`, 10000);
+  assert(quizComplete, '答对一次（阈值=1）后测验完成');
+  if (quizComplete) {
+    await shot(cdp, '09-quiz-complete.png');
+    await cdp.eval(`document.getElementById('quizDoneBtn').click()`);
+    await sleep(800);
+    const reviewBadge = await cdp.eval(
+      `Array.from(document.querySelectorAll('.status-badge')).some(b => b.textContent.includes('待复习'))`
+    );
+    assert(reviewBadge, '生词状态变为“待复习”');
+  }
+
+  // 15) 退出登录
+  await cdp.eval(`document.getElementById('userMenuBtn').click()`);
+  await sleep(300);
+  await cdp.eval(`document.getElementById('logoutBtn').click()`);
+  await sleep(700);
+  const authAgain = await cdp.eval(
+    `!document.getElementById('authScreen').classList.contains('hidden')`
+  );
+  assert(authAgain, '退出登录后回到认证界面');
+
+  // 12) JS 运行错误检查
+  // 忽略预期内的第三方词典 CORS 错误（有道接口无 CORS 头，应用已降级处理）
+  const errors = cdp.errors.filter(
+    (text) =>
+      !text.includes('Failed to load resource') &&
+      !text.includes('dict.youdao.com') &&
+      !text.includes('CORS policy')
+  );
+  if (errors.length) {
+    console.log('❌ 检测到运行错误：');
+    errors.slice(0, 10).forEach((err) => console.log('   -', err));
+    process.exitCode = 1;
+  } else {
+    console.log('✅ 未检测到 JS 运行错误');
+  }
+} catch (error) {
+  console.error('❌ 测试失败：', error);
+  process.exitCode = 1;
+} finally {
+  try { cdp?.ws.close(); } catch {}
+  chrome.kill();
+  await sleep(500);
+  try { rmSync(profileDir, { recursive: true, force: true }); } catch {}
+  console.log('🏁 冒烟测试结束');
+}
