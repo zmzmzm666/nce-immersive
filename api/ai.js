@@ -3,7 +3,7 @@
  * 部署到 Vercel 后，前端会自动通过 /api/ai 转发无法直连的服务商请求。
  */
 
-import { handleRelay } from './relay-core.mjs';
+import { handleRelay } from './relay-core.js';
 
 function readBody(req) {
   return new Promise((resolve, reject) => {

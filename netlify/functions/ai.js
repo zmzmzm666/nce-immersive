@@ -3,7 +3,7 @@
  * 部署到 Netlify 后，前端会自动通过 /.netlify/functions/ai 转发。
  */
 
-import { handleRelay } from '../../api/relay-core.mjs';
+import { handleRelay } from '../../api/relay-core.js';
 
 export default async function handler(event) {
   const params = event.queryStringParameters || {};

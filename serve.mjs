@@ -7,7 +7,7 @@ import http from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleRelay } from './api/relay-core.mjs';
+import { handleRelay } from './api/relay-core.js';
 
 const rootDir = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const port = Number(process.argv[2] || process.env.PORT || 8787);

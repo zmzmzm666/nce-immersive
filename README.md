@@ -129,20 +129,8 @@ API Key：opencode.ai 后台生成的 OPENCODE_API_KEY
 
 ## ☁️ 部署
 
-前端为纯静态站点，可部署到任意静态托管：
-
-### Vercel
-
-1. 将本项目推送到 GitHub 私有仓库；
-2. 在 Vercel 中 Import 该仓库（框架选择 **Other**，构建命令留空，输出目录为根目录）；
-3. 如需通过环境变量注入 Supabase 配置，在 Vercel 项目设置中添加：
-   - `NCE_SUPABASE_URL`
-   - `NCE_SUPABASE_ANON_KEY`
-   然后在 `index.html` 的 `<script>` 前通过服务端注入（或直接在 `supabase-config.js` 填写）。
-
-### Netlify
-
-同上：Build command 留空，Publish directory 为 `/`。
+完整的分步部署清单（GitHub 私有仓库 → Supabase → Vercel / Netlify → 上线验证）见
+**[DEPLOYMENT.md](DEPLOYMENT.md)**。当前版本：**v0.1.0**。
 
 ## 🔒 安全说明
 
