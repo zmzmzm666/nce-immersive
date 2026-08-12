@@ -107,6 +107,30 @@ Publish directory: .
 
 ---
 
+## 第 4.5 步：Cloudflare Pages（国内免代理访问推荐）
+
+`*.vercel.app` 与 `*.netlify.app` 在国内经常需要代理才能访问；
+`*.pages.dev` 一般可以直接访问（部分地区偶尔慢）。如果主要在国内使用，推荐部署一份到 Cloudflare Pages：
+
+**需要你操作**（约 5 分钟）
+
+1. 打开 [dash.cloudflare.com](https://dash.cloudflare.com) 注册/登录；
+2. **Workers & Pages → Create → Pages → Connect to Git**，选择 `nce-immersive` 仓库；
+3. 构建配置：
+
+```text
+Build command    : 留空
+Build output directory: 留空（站点就在仓库根目录）
+```
+
+4. 点 **Save and Deploy**，完成后得到 `https://你的项目名.pages.dev`；
+5. 后续推送 main 分支会自动重新部署。
+
+> 仓库里的 `functions/api/ai.js` 会自动成为 `/api/ai` 转发函数（Cloudflare Pages Functions），
+> 前端会自动探测并优先使用同源转发，OpenCode 等 AI 服务可正常使用。
+
+---
+
 ## 第 5 步：上线验证
 
 打开部署后的网址，检查：
@@ -130,4 +154,3 @@ Publish directory: .
 1. **GitHub 仓库地址**（或安装并登录 `gh` 后告诉我）；
 2. **Supabase Project URL + anon public key**（我会写进配置、提交并推送）；
 3. 部署后如果遇到报错，把 **Vercel/Netlify 的构建日志或页面报错** 发给我。
-
