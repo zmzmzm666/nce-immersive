@@ -4,7 +4,8 @@
 /* FileName: iReader:style.css */
 /* Update: 2026/2/22 */
 
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+/* 说明：原项目引入 Google Fonts（国内被墙，会拖慢/阻塞首屏），
+   已移除，改用系统字体栈（--font-sans / --font-display / --font-mono 已配置回退）。 */
 
 * {
   margin: 0;
