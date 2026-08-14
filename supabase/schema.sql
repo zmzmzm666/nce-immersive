@@ -57,8 +57,13 @@ create table if not exists public.vocabulary (
     check (status in ('learning', 'review', 'eliminated')),
   consecutive_correct int not null default 0,
   last_reviewed_at timestamptz,
-  eliminated_at timestamptz
+  eliminated_at timestamptz,
+  focus text not null default 'all' check (focus in ('all', 'spelling'))
 );
+
+-- 兼容已建库：幂等追加 focus 列（v0.1.1 新增）
+alter table public.vocabulary add column if not exists focus text not null default 'all'
+  check (focus in ('all', 'spelling'));
 
 create index if not exists vocabulary_user_idx on public.vocabulary (user_id, status);
 

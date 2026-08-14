@@ -128,10 +128,10 @@ function parseCSVLine(line) {
 /** 读取 ECDICT CSV，只为需要的单词生成词条 */
 async function buildFromECDICT(csvPath, wantedWords) {
   const result = new Map();
+  const forms = new Map();
   const stream = fs.createReadStream(csvPath, { encoding: 'utf8' });
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   let first = true;
-  let scanned = 0;
 
   for await (const line of rl) {
     if (first) {
@@ -147,16 +147,46 @@ async function buildFromECDICT(csvPath, wantedWords) {
     const definition = fields[2] || '';
     const translation = fields[3] || '';
     const pos = fields[4] || '';
+    const exchange = fields[10] || '';
     const meaning = translation || definition;
     if (!meaning) continue;
+
+    // 词形映射：变体 -> 原词（仅保留与 NCE 词表相关的行）
+    const variantForms = parseExchange(exchange);
+    if (wantedWords.has(word) || variantForms.some((form) => wantedWords.has(form))) {
+      for (const form of variantForms) {
+        const variant = form.toLowerCase();
+        if (variant && variant !== word && !forms.has(variant)) {
+          forms.set(variant, word);
+        }
+      }
+    }
 
     if (!result.has(word)) {
       result.set(word, [pos, meaning, phonetic]);
     }
-    scanned += 1;
   }
 
-  return result;
+  return { entries: result, forms };
+}
+
+/** 解析 ECDICT exchange 字段，如 "p:went/3:goes/d:gone/i:going" */
+function parseExchange(exchange) {
+  const forms = [];
+  if (!exchange) return forms;
+  let currentCode = null;
+  for (const token of String(exchange).split('/')) {
+    const idx = token.indexOf(':');
+    if (idx !== -1) {
+      currentCode = token.slice(0, idx);
+      const value = token.slice(idx + 1);
+      if (value) forms.push(value);
+    } else if (currentCode && token) {
+      // 同一词性下可能有多个变形（如 p:abided/abode）
+      forms.push(token);
+    }
+  }
+  return forms;
 }
 
 async function main() {
@@ -179,12 +209,13 @@ async function main() {
   console.log(`共提取 ${allWords.size} 个不同单词`);
 
   console.log('2/3 从 ECDICT 匹配词条...');
-  const entries = await buildFromECDICT(csvPath, allWords);
+  const { entries, forms } = await buildFromECDICT(csvPath, allWords);
   console.log(`匹配到 ${entries.size} 个词条`);
+  console.log(`词形映射 ${forms.size} 条`);
 
   console.log('3/3 写入 data/dictionary.json ...');
   const payload = {
-    version: 1,
+    version: 2,
     source: 'ECDICT (https://github.com/skywind3000/ECDICT)',
     updatedAt: new Date().toISOString(),
     words: Object.fromEntries(
@@ -195,6 +226,19 @@ async function main() {
   fs.writeFileSync(OUT_FILE, JSON.stringify(payload));
   const size = fs.statSync(OUT_FILE).size;
   console.log(`✅ 已生成 ${OUT_FILE}（${(size / 1024).toFixed(1)} KB）`);
+
+  const FORMS_FILE = path.join(ROOT, 'data', 'word-forms.json');
+  fs.writeFileSync(
+    FORMS_FILE,
+    JSON.stringify({
+      version: 1,
+      source: 'ECDICT exchange 词形变形',
+      updatedAt: new Date().toISOString(),
+      forms: Object.fromEntries([...forms.entries()].sort((a, b) => a[0].localeCompare(b[0]))),
+    })
+  );
+  const formsSize = fs.statSync(FORMS_FILE).size;
+  console.log(`✅ 已生成 ${FORMS_FILE}（${(formsSize / 1024).toFixed(1)} KB）`);
 }
 
 main().catch((error) => {

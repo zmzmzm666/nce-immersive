@@ -10,6 +10,7 @@
 - 📚 **内置离线词典**：`data/dictionary.json` 覆盖 NCE 四册课文全部单词（7216 词条），无网络也能查词；配置 AI 后优先使用 AI 释义
 - 📖 **生词本**：卡片流展示（学习中 / 待复习 / 已消灭），支持删除、来源课文与加入时间
 - 🧪 **轮盘式测验**：选择题（英→中）+ 拼写题（中→英），基于简化记忆曲线自动晋级/消灭
+- ✍️ **拼写生词**：AI 批错自动把拼写错误词提取进生词本并固定考拼写；查词自动附带时态/变体原词
 - ✍️ **回译练习**：课文切换为“中文 + 输入框”模式，逐句回译并保存到云端
 - 🤖 **AI 批改**：调用 OpenAI / DeepSeek 兼容 API，按固定格式逐句批改并保存结果
 - 🤖 **AI 总结**：一键总结全部回译练习（优点 / 薄弱点 / 改进方向），保存为可回看条目
@@ -35,7 +36,7 @@ npx serve .
 ### 2. 配置 Supabase（正式使用，多端同步）
 
 1. 在 [supabase.com](https://supabase.com) 创建免费项目；
-2. 打开 **SQL Editor**，执行 [supabase/schema.sql](supabase/schema.sql)（创建 `profiles`、`vocabulary`、`translation_exercises`、`ai_summaries` 四张表并启用 RLS）；
+2. 打开 **SQL Editor**，执行 [supabase/schema.sql](supabase/schema.sql)（创建 `profiles`、`vocabulary`、`translation_exercises`、`ai_summaries` 四张表并启用 RLS；**已执行过旧版的用户重新执行一次即可**，v0.1.1 会幂等追加 `vocabulary.focus` 列，不影响已有数据）；
 3. 打开 **Project Settings → API**，复制 `Project URL` 与 `anon public key`；
 4. 编辑 [js/supabase-config.js](js/supabase-config.js)：
 

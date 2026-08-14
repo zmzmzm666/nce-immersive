@@ -225,6 +225,10 @@ try {
     `!document.getElementById('vocabView').classList.contains('hidden')`
   );
   assert(vocabVisible, '生词本视图可切换');
+  const quizBtnInHeader = await cdp.eval(
+    `document.getElementById('vocabView').querySelector('.module-header').contains(document.getElementById('startQuizBtn'))`
+  );
+  assert(quizBtnInHeader, '开始测试按钮位于头部胶囊区');
 
   // 4) 设置视图
   await cdp.eval(`document.getElementById('settingsNavBtn').click()`);
@@ -530,6 +534,88 @@ try {
     );
     assert(reviewBadge, '生词状态变为“待复习”');
   }
+
+  // 15) 选择题干扰项：从本地词典生成（拼写相似 + 释义重合）
+  const distractorCheck = await cdp.eval(`
+    (async () => {
+      const vocab = await import('/js/vocabulary.js');
+      const dictMod = await import('/js/dictionary.js');
+      const dict = await dictMod.loadLocalDictionary();
+      const similar = dictMod.findSpellingSimilarWords(dict, 'lesson', { limit: 8 }).map(x => x.meaning);
+      const overlap = dictMod.findMeaningOverlapWords(dict, 'n. 课, 课业, 教训', { limit: 8 }).map(x => x.meaning);
+      const options = vocab.buildChoiceMeanings({
+        correctMeaning: 'n. 课, 课业, 教训',
+        dictionaryMeanings: [...similar, ...overlap],
+        poolMeanings: [],
+        fallbacks: []
+      });
+      return {
+        length: options.length,
+        unique: new Set(options).size,
+        hasCorrect: options.includes('n. 课, 课业, 教训')
+      };
+    })()
+  `);
+  assert(
+    distractorCheck.length === 4 && distractorCheck.unique === 4 && distractorCheck.hasCorrect,
+    `选择题干扰项来自本地词典（${distractorCheck.length} 项且无重复）`
+  );
+
+  // 16) AI 批改拼写错误解析 + 拼写生词徽标 + 固定拼写题型
+  const spellingErrors = await cdp.eval(`
+    import('/js/ai.js').then(m => m.extractSpellingErrors(
+      '句子 1：\\n拼写错误：recieve → receive\\n---\\n{"spelling_errors":[{"wrong":"recieve","correct":"receive"},{"wrong":"tommorow","correct":"tomorrow"}]}'
+    ))
+  `);
+  assert(
+    spellingErrors.length === 2 && spellingErrors[0].correct === 'receive',
+    'AI 批改拼写错误可解析（JSON 格式）'
+  );
+
+  await cdp.eval(`
+    import('/js/data.js').then(async ({ dataService }) => {
+      await dataService.addVocabulary({ word: 'tomorrow', meaning: '明天', source_lesson: 'NCE2_L1', focus: 'spelling' });
+    })
+  `);
+  await cdp.eval(`document.getElementById('vocabNavBtn').click()`);
+  await sleep(800);
+  const spellingBadge = await cdp.eval(
+    `Array.from(document.querySelectorAll('.vocab-card')).some(c => c.textContent.includes('拼写'))`
+  );
+  assert(spellingBadge, '拼写生词卡片显示“拼写”徽标');
+  const spellingType = await cdp.eval(
+    `window.app.vocabManager.getQuestionType({ focus: 'spelling', status: 'learning' })`
+  );
+  assert(spellingType === 'spelling', '拼写生词固定出拼写题');
+  const normalTypeValid = await cdp.eval(
+    `['choice','spelling'].includes(window.app.vocabManager.getQuestionType({ focus: 'all', status: 'learning' }))`
+  );
+  assert(normalTypeValid, '普通生词按权重出题（40% 选择 / 60% 拼写）');
+
+  // 17) 查词变体自动附原词 + 悬浮窗原词区块
+  const baseWordResult = await cdp.eval(`
+    import('/js/dictionary.js').then(m => m.lookupWord('went')).then(r => r.baseWord || null)
+  `);
+  assert(
+    baseWordResult && baseWordResult.word === 'go',
+    `查词 'went' 返回原词 'go'（实际 ${baseWordResult?.word || '无'}）`
+  );
+  await cdp.eval(
+    `window.app.showWordPopup('went', document.querySelector('.word-token') || document.body)`
+  );
+  await waitForEval(
+    cdp,
+    `document.getElementById('phrasesPopup')?.textContent.includes('原词') ? 'yes' : ''`,
+    20000
+  );
+  const basePopupText = await cdp.eval(`document.getElementById('phrasesPopup')?.textContent || ''`);
+  assert(basePopupText.includes('原词') && basePopupText.includes('go'), '查词弹窗显示原词区块');
+  await cdp.eval(`document.getElementById('addBaseVocabBtn')?.click()`);
+  await sleep(1000);
+  const goAdded = await cdp.eval(
+    `window.app.vocabManager.items.some(i => i.word === 'go')`
+  );
+  assert(goAdded, '原词可一键加入生词本');
 
   // 15) 退出登录
   await cdp.eval(`document.getElementById('userMenuBtn').click()`);

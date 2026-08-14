@@ -36,10 +36,10 @@ class NCEPlayer {
       // 初始化沉浸学习主应用（内部按需创建阅读系统）
       const app = new App();
       await app.init();
+      window.app = app;
 
       // 暴露到全局作用域，方便调试
       if (window.__DEV__) {
-        window.app = app;
         window.themeManager = themeManager;
         window.supportModal = supportModal;
         console.log('NCE Player initialized. [DEV MODE]');

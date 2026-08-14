@@ -320,6 +320,7 @@ export class DataService {
         consecutive_correct: 0,
         last_reviewed_at: null,
         eliminated_at: null,
+        focus: entry.focus || 'all',
       };
       rows.unshift(row);
       writeLocalJSON(LOCAL_KEYS.vocabulary, rows);
@@ -333,6 +334,7 @@ export class DataService {
         word: entry.word,
         meaning: entry.meaning || '',
         source_lesson: entry.source_lesson || '',
+        focus: entry.focus || 'all',
       })
       .select()
       .single();

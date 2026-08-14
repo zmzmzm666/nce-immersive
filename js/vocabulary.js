@@ -6,6 +6,11 @@
  */
 
 import { getSettings } from './ai.js';
+import {
+  loadLocalDictionary,
+  findSpellingSimilarWords,
+  findMeaningOverlapWords,
+} from './dictionary.js';
 
 const FALLBACK_DISTRACTORS = ['未知', '放弃', '错误', '遗忘'];
 
@@ -67,6 +72,11 @@ export class VocabularyManager {
   async refresh() {
     try {
       this.items = await this.dataService.listVocabulary();
+      const hasTestable = this.items.some(
+        (item) => item.status === 'learning' || (item.status === 'review' && this.isReviewDue(item))
+      );
+      this.startQuizBtn.disabled = !hasTestable;
+      this.startQuizBtn.title = hasTestable ? '开始测试' : '暂无待测试的生词';
       this.renderStats();
       this.renderCards();
     } catch (error) {
@@ -121,11 +131,16 @@ export class VocabularyManager {
             </div>`;
         }
 
+        const focusBadge =
+          item.focus === 'spelling'
+            ? '<span class="status-badge spelling">✍️ 拼写</span>'
+            : '';
+
         return `
           <div class="vocab-card" data-id="${item.id}">
             <div class="vocab-card-top">
               <span class="vocab-word">${escapeHTML(item.word)}</span>
-              ${statusLabel}
+              <span class="vocab-badges">${statusLabel}${focusBadge}</span>
             </div>
             <p class="vocab-meaning">${escapeHTML(item.meaning || '暂无释义')}</p>
             <div class="vocab-card-meta">
@@ -211,41 +226,45 @@ export class VocabularyManager {
 
     const item = this.quiz.queue.shift();
     this.quiz.current = item;
-    // 交替出题：学习中单词 60% 概率选择题，待复习单词优先拼写题
-    const type =
-      item.status === 'review'
-        ? 'spelling'
-        : Math.random() < 0.6
-          ? 'choice'
-          : 'spelling';
+    const type = this.getQuestionType(item);
 
     this.quizProgress.textContent = `${this.quiz.completed}/${this.quiz.total}`;
     this.renderQuestion(item, type);
   }
 
-  buildChoices(item) {
+  /**
+   * 出题类型：
+   * - 拼写生词（focus=spelling）固定拼写题
+   * - 待复习词固定拼写题
+   * - 学习中普通词：40% 选择 / 60% 拼写（加大拼写权重）
+   */
+  getQuestionType(item) {
+    if (item.focus === 'spelling' || item.status === 'review') return 'spelling';
+    return Math.random() < 0.4 ? 'choice' : 'spelling';
+  }
+
+  async buildChoices(item) {
     const correct = item.meaning || '（无释义）';
-    const pool = this.items
+    const dictionary = await loadLocalDictionary();
+    const similar = findSpellingSimilarWords(dictionary, item.word, { limit: 8 });
+    const overlap = findMeaningOverlapWords(dictionary, correct, { limit: 8 });
+    const poolMeanings = this.items
       .filter((entry) => entry.id !== item.id && entry.meaning && entry.meaning !== correct)
       .map((entry) => entry.meaning);
 
-    const distractors = [];
-    const shuffledPool = shuffle(pool);
-    for (const meaning of shuffledPool) {
-      if (distractors.length >= 3) break;
-      if (!distractors.includes(meaning)) distractors.push(meaning);
-    }
-    for (const fallback of FALLBACK_DISTRACTORS) {
-      if (distractors.length >= 3) break;
-      if (!distractors.includes(fallback) && fallback !== correct) distractors.push(fallback);
-    }
-
-    return shuffle([correct, ...distractors.slice(0, 3)]);
+    return buildChoiceMeanings({
+      correctMeaning: correct,
+      dictionaryMeanings: [
+        ...similar.map((entry) => entry.meaning),
+        ...overlap.map((entry) => entry.meaning),
+      ],
+      poolMeanings,
+    });
   }
 
-  renderQuestion(item, type) {
+  async renderQuestion(item, type) {
     if (type === 'choice') {
-      const choices = this.buildChoices(item);
+      const choices = await this.buildChoices(item);
       this.quizBody.innerHTML = `
         <div class="quiz-question-card">
           <p class="quiz-type-label">题型一 · 选择（英 → 中）</p>
@@ -427,6 +446,33 @@ export class VocabularyManager {
     `;
     document.getElementById('quizDoneBtn').addEventListener('click', () => this.exitQuiz());
   }
+}
+
+/**
+ * 生成选择题的全部选项（1 正确 + 3 干扰）
+ * 干扰优先级：词典拼写相似/释义重合 -> 生词本其它释义 -> 通用兜底
+ * 导出以便测试
+ */
+export function buildChoiceMeanings({
+  correctMeaning,
+  dictionaryMeanings = [],
+  poolMeanings = [],
+  fallbacks = FALLBACK_DISTRACTORS,
+}) {
+  const seen = new Set([correctMeaning]);
+  const distractors = [];
+  const add = (meaning) => {
+    if (meaning && !seen.has(meaning)) {
+      seen.add(meaning);
+      distractors.push(meaning);
+    }
+  };
+
+  for (const meaning of dictionaryMeanings) add(meaning);
+  for (const meaning of poolMeanings) add(meaning);
+  for (const fallback of fallbacks) add(fallback);
+
+  return shuffle([correctMeaning, ...distractors.slice(0, 3)]);
 }
 
 // 局部转义（避免循环依赖 helpers）

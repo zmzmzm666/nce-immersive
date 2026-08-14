@@ -6,7 +6,8 @@
  */
 
 import { dataService } from './data.js';
-import { hasApiKey, generateCorrection, generateSummary } from './ai.js';
+import { hasApiKey, generateCorrection, generateSummary, extractSpellingErrors } from './ai.js';
+import { lookupLocalMeaning } from './dictionary.js';
 
 function formatDate(value) {
   if (!value) return '未知';
@@ -32,12 +33,14 @@ export class TranslationManager {
    * @param {(view: string) => void} deps.switchView
    * @param {() => import('./ReadingSystem.js').ReadingSystem} deps.getReadingSystem
    * @param {(message: string) => Promise<boolean>} [deps.confirm] - 确认对话框，返回是否确认
+   * @param {() => void} [deps.onVocabularyChanged] - 生词本变化回调
    */
-  constructor({ toast, switchView, getReadingSystem, confirm }) {
+  constructor({ toast, switchView, getReadingSystem, confirm, onVocabularyChanged }) {
     this.toast = toast;
     this.switchView = switchView;
     this.getReadingSystem = getReadingSystem;
     this.confirm = confirm || ((message) => window.confirm(message));
+    this.onVocabularyChanged = onVocabularyChanged || (() => {});
     this.items = [];
     this.summaries = [];
     this.activeTab = 'exercises';
@@ -491,6 +494,34 @@ export class TranslationManager {
       if (index !== -1) this.items[index] = updated;
 
       this.toast('✅ AI 批改完成');
+
+      // 提取拼写错误，自动加入生词本（focus=spelling，测验固定考拼写）
+      const spellingErrors = extractSpellingErrors(result);
+      let added = 0;
+      let skipped = 0;
+      for (const error of spellingErrors) {
+        try {
+          const meaning = await lookupLocalMeaning(error.correct);
+          await dataService.addVocabulary({
+            word: error.correct,
+            meaning,
+            source_lesson: item.lesson_id || '',
+            focus: 'spelling',
+          });
+          added += 1;
+        } catch (err) {
+          skipped += 1;
+        }
+      }
+      if (spellingErrors.length) {
+        this.onVocabularyChanged();
+        this.toast(
+          added
+            ? `✍️ 已从批错中提取 ${added} 个拼写生词${skipped ? `，跳过 ${skipped} 个重复` : ''}`
+            : `✍️ 拼写生词已在生词本中（${skipped} 个），无需重复添加`
+        );
+      }
+
       this.renderList();
       if (this.currentDetailId === id) {
         this.renderAIFeedback(feedback);

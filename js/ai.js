@@ -334,6 +334,47 @@ export function extractJSON(text) {
   }
 }
 
+/**
+ * 从 AI 批改文本中提取拼写错误（优先解析末尾 JSON，失败回退正则）
+ * @returns {Array<{wrong: string, correct: string}>}
+ */
+export function extractSpellingErrors(text) {
+  if (!text) return [];
+  const errors = [];
+
+  const push = (wrong, correct) => {
+    const w = String(wrong || '').trim().toLowerCase();
+    const c = String(correct || '').trim().toLowerCase();
+    if (
+      w &&
+      c &&
+      w !== c &&
+      /^[a-z''-]+$/.test(w) &&
+      /^[a-z''-]+$/.test(c) &&
+      !errors.some((entry) => entry.correct === c)
+    ) {
+      errors.push({ wrong: w, correct: c });
+    }
+  };
+
+  const json = extractJSON(text);
+  if (Array.isArray(json?.spelling_errors)) {
+    for (const entry of json.spelling_errors) {
+      push(entry?.wrong, entry?.correct);
+    }
+  }
+
+  if (!errors.length) {
+    const regex = /拼写错误[:：]\s*([A-Za-z''-]+)\s*(?:→|->|=>)\s*([A-Za-z''-]+)/g;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      push(match[1], match[2]);
+    }
+  }
+
+  return errors;
+}
+
 // =========================================================================
 // AI 批改
 // =========================================================================
@@ -350,7 +391,7 @@ export const CORRECTION_SYSTEM_PROMPT = `你是一位严厉但专业的英语语
 句子 1：
 用户译文：xxx
 标准原文：xxx
-错误类型：[语法错误 / 用词不当 / 语序问题 / 介词搭配 / 时态错误]
+错误类型：[语法错误 / 用词不当 / 语序问题 / 介词搭配 / 时态错误 / 拼写错误]
 错误分析：用中文说明为什么错，以及正确的写法为什么更地道
 修改建议：给出正确的写法
 ---
@@ -360,6 +401,15 @@ export const CORRECTION_SYSTEM_PROMPT = `你是一位严厉但专业的英语语
 最后，给出一个**总体评价**（50字以内），指出用户最需要加强的一个方面（如"注意过去时态"）。
 
 注意：如果某句完全正确，请直接输出"✅ 完全正确"，不需要强行挑错。`;
+
+// 拼写错误提取补充要求（追加到批改提示词末尾）
+export const CORRECTION_SPELLING_EXTRACT_REQUIREMENT = `
+
+补充要求（拼写错误提取）：
+- 如果某个错误属于拼写错误，请在对应句子块中额外输出一行：拼写错误：错误单词 → 正确单词
+- 在全部批改内容结束后，单独输出一个 JSON 代码块（不要放在批改块内）：
+  {"spelling_errors":[{"wrong":"错误单词","correct":"正确单词"}]}
+- 没有拼写错误时输出 {"spelling_errors":[]}；JSON 只用于提取，不需要额外解释。`;
 
 export async function generateCorrection({ chinese, userEnglish, standardEnglish }) {
   const userContent = [
@@ -375,7 +425,10 @@ export async function generateCorrection({ chinese, userEnglish, standardEnglish
 
   const result = await chat(
     [
-      { role: 'system', content: CORRECTION_SYSTEM_PROMPT },
+      {
+        role: 'system',
+        content: CORRECTION_SYSTEM_PROMPT + CORRECTION_SPELLING_EXTRACT_REQUIREMENT,
+      },
       { role: 'user', content: userContent },
     ],
     { temperature: 0.3, maxTokens: 3000 }
@@ -400,7 +453,7 @@ export const SUMMARY_SYSTEM_PROMPT = `你是一位专业且严厉的英语学习
 列出 3-5 个具体优点，必须引用用户实际写出的句子作为证据（格式：优点说明 + 用户原句 + 标准原文对照）。
 
 ## ⚠️ 常见问题与薄弱点
-按错误类型归类（语法错误 / 用词不当 / 语序问题 / 介词搭配 / 时态错误），统计每类出现的次数，并给出最典型的 1-2 个例子（用户原句 → 标准原文 → 为什么错）。
+按错误类型归类（语法错误 / 用词不当 / 语序问题 / 介词搭配 / 时态错误 / 拼写错误），统计每类出现的次数，并给出最典型的 1-2 个例子（用户原句 → 标准原文 → 为什么错）。
 
 ## 🎯 改进方向
 给出 3-5 条可执行的具体建议，每条都要能直接落到下一次练习中（例如：练习某个时态、积累某类搭配、先写短句再合并等）。

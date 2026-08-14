@@ -55,6 +55,7 @@ export class App {
       switchView: (view) => this.switchView(view),
       getReadingSystem: () => this.readingSystem,
       confirm: (message) => this.confirmDialog(message),
+      onVocabularyChanged: () => this.vocabManager.refresh(),
     });
     this.settingsManager = new SettingsManager({
       toast: (message, type) => this.toast(message, type),
@@ -282,8 +283,8 @@ export class App {
       const result = await lookupWord(word);
       this.renderWordResult(result);
       this.positionPopup(this.wordPopup, anchor);
-      if (result.phrases?.length) {
-        this.renderPhrasesPopup(result.phrases, anchor);
+      if (result.baseWord || result.phrases?.length) {
+        this.renderAuxPopup(result, anchor);
       }
     } catch (error) {
       this.wordPopup.innerHTML = `
@@ -334,7 +335,7 @@ export class App {
     });
   }
 
-  renderPhrasesPopup(phrases, anchor) {
+  renderAuxPopup(result, anchor) {
     if (!this.phrasesPopup) {
       this.phrasesPopup = document.createElement('div');
       this.phrasesPopup.id = 'phrasesPopup';
@@ -342,24 +343,52 @@ export class App {
       document.body.appendChild(this.phrasesPopup);
     }
 
+    const baseSection = result.baseWord
+      ? `
+        <div class="aux-section">
+          <h4>🔤 原词（词形）</h4>
+          <div class="aux-base-head">
+            <span class="phrase-text">${escapeHTML(result.baseWord.word)}</span>
+            ${result.baseWord.pos ? `<span class="word-pos">${escapeHTML(result.baseWord.pos)}</span>` : ''}
+            ${result.baseWord.phonetic ? `<span class="word-phonetic">${escapeHTML(result.baseWord.phonetic)}</span>` : ''}
+          </div>
+          <p class="phrase-meaning">${escapeHTML(result.baseWord.meaning || '')}</p>
+          <div class="word-popup-actions">
+            <button id="addBaseVocabBtn" type="button" class="primary-btn small">➕ 加入原词生词本</button>
+          </div>
+        </div>`
+      : '';
+
+    const phrases = Array.isArray(result.phrases) ? result.phrases : [];
+    const phraseSection = phrases.length
+      ? `
+        <div class="aux-section">
+          <h4>📌 固定搭配 / 短语</h4>
+          ${phrases
+            .map(
+              (phrase) => `
+              <div class="phrase-item">
+                <p class="phrase-text">${escapeHTML(phrase.phrase || '')}</p>
+                <p class="phrase-meaning">${escapeHTML(phrase.meaning || '')}</p>
+                ${phrase.example ? `<p class="phrase-example">${escapeHTML(phrase.example)}</p>` : ''}
+              </div>`
+            )
+            .join('')}
+        </div>`
+      : '';
+
     this.phrasesPopup.innerHTML = `
       <div class="word-phrases-card">
-        <h4>📌 固定搭配 / 短语</h4>
-        ${phrases
-          .map(
-            (phrase) => `
-            <div class="phrase-item">
-              <p class="phrase-text">${escapeHTML(phrase.phrase || '')}</p>
-              <p class="phrase-meaning">${escapeHTML(phrase.meaning || '')}</p>
-              ${phrase.example ? `<p class="phrase-example">${escapeHTML(phrase.example)}</p>` : ''}
-            </div>`
-          )
-          .join('')}
+        ${baseSection}
+        ${phraseSection}
       </div>
     `;
 
     this.phrasesPopup.classList.remove('hidden');
     this.positionPopup(this.phrasesPopup, anchor, this.wordPopup.offsetWidth + 10);
+    this.phrasesPopup.querySelector('#addBaseVocabBtn')?.addEventListener('click', () => {
+      this.addToVocabulary(result.baseWord);
+    });
   }
 
   positionPopup(popup, anchor, offsetX = 0) {
