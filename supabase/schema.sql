@@ -36,12 +36,15 @@ create trigger on_auth_user_created
   for each row execute function public.handle_new_user();
 
 -- profiles RLS：仅本人可见/修改
+drop policy if exists "profiles_select_own" on public.profiles;
 create policy "profiles_select_own" on public.profiles
   for select using (auth.uid() = id);
 
+drop policy if exists "profiles_insert_own" on public.profiles;
 create policy "profiles_insert_own" on public.profiles
   for insert with check (auth.uid() = id);
 
+drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
   for update using (auth.uid() = id) with check (auth.uid() = id);
 
@@ -69,15 +72,19 @@ create index if not exists vocabulary_user_idx on public.vocabulary (user_id, st
 
 alter table public.vocabulary enable row level security;
 
+drop policy if exists "vocabulary_select_own" on public.vocabulary;
 create policy "vocabulary_select_own" on public.vocabulary
   for select using (auth.uid() = user_id);
 
+drop policy if exists "vocabulary_insert_own" on public.vocabulary;
 create policy "vocabulary_insert_own" on public.vocabulary
   for insert with check (auth.uid() = user_id);
 
+drop policy if exists "vocabulary_update_own" on public.vocabulary;
 create policy "vocabulary_update_own" on public.vocabulary
   for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+drop policy if exists "vocabulary_delete_own" on public.vocabulary;
 create policy "vocabulary_delete_own" on public.vocabulary
   for delete using (auth.uid() = user_id);
 
@@ -96,15 +103,19 @@ create index if not exists translation_user_idx on public.translation_exercises 
 
 alter table public.translation_exercises enable row level security;
 
+drop policy if exists "translation_select_own" on public.translation_exercises;
 create policy "translation_select_own" on public.translation_exercises
   for select using (auth.uid() = user_id);
 
+drop policy if exists "translation_insert_own" on public.translation_exercises;
 create policy "translation_insert_own" on public.translation_exercises
   for insert with check (auth.uid() = user_id);
 
+drop policy if exists "translation_update_own" on public.translation_exercises;
 create policy "translation_update_own" on public.translation_exercises
   for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+drop policy if exists "translation_delete_own" on public.translation_exercises;
 create policy "translation_delete_own" on public.translation_exercises
   for delete using (auth.uid() = user_id);
 
@@ -121,14 +132,18 @@ create index if not exists ai_summaries_user_idx on public.ai_summaries (user_id
 
 alter table public.ai_summaries enable row level security;
 
+drop policy if exists "ai_summaries_select_own" on public.ai_summaries;
 create policy "ai_summaries_select_own" on public.ai_summaries
   for select using (auth.uid() = user_id);
 
+drop policy if exists "ai_summaries_insert_own" on public.ai_summaries;
 create policy "ai_summaries_insert_own" on public.ai_summaries
   for insert with check (auth.uid() = user_id);
 
+drop policy if exists "ai_summaries_update_own" on public.ai_summaries;
 create policy "ai_summaries_update_own" on public.ai_summaries
   for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+drop policy if exists "ai_summaries_delete_own" on public.ai_summaries;
 create policy "ai_summaries_delete_own" on public.ai_summaries
   for delete using (auth.uid() = user_id);
