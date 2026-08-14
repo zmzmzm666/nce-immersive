@@ -178,9 +178,13 @@ function parseExchange(exchange) {
   for (const token of String(exchange).split('/')) {
     const idx = token.indexOf(':');
     if (idx !== -1) {
-      currentCode = token.slice(0, idx);
+      const code = token.slice(0, idx);
       const value = token.slice(idx + 1);
-      if (value) forms.push(value);
+      // 跳过 0/数字码：0 表示原型/lemma，是“原词 -> 变体”的反向噪声
+      if (value && code !== '0' && !/^\d+$/.test(code)) {
+        currentCode = code;
+        forms.push(value);
+      }
     } else if (currentCode && token) {
       // 同一词性下可能有多个变形（如 p:abided/abode）
       forms.push(token);

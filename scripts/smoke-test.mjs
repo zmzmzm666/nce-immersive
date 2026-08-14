@@ -600,6 +600,10 @@ try {
     baseWordResult && baseWordResult.word === 'go',
     `查词 'went' 返回原词 'go'（实际 ${baseWordResult?.word || '无'}）`
   );
+  const baseWordNoNoise = await cdp.eval(`
+    import('/js/dictionary.js').then(m => m.lookupWord('be')).then(r => r.baseWord || null)
+  `);
+  assert(baseWordNoNoise === null, '已是词典词条的单词不错误推导原词（be 无原词）');
   await cdp.eval(
     `window.app.showWordPopup('went', document.querySelector('.word-token') || document.body)`
   );
