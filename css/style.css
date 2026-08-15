@@ -1243,6 +1243,34 @@ body.blur-translation .lyric-line:hover .lyric-text {
   word-break: break-word;
 }
 
+.feedback-error {
+  border: 1px solid rgba(220, 38, 38, 0.4);
+  border-radius: var(--radius-md);
+  background: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.feedback-error pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--paper-3);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  color: var(--ink-1);
+}
+
+.feedback-error-hint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
 .summary-card-foot {
   display: flex;
   justify-content: flex-end;

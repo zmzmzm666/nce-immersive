@@ -527,13 +527,31 @@ export class TranslationManager {
         this.renderAIFeedback(feedback);
       }
     } catch (error) {
-      this.toast(error.message || 'AI 批改失败', 'error');
+      const message = error.message || 'AI 批改失败';
+      this.lastAIFeedbackError = message;
+      if (this.currentDetailId === id) {
+        this.renderAIFeedbackError(message);
+      }
+      this.toast(message, 'error');
     } finally {
       if (btn) {
         btn.disabled = false;
         btn.textContent = originalText || '🤖 AI批错';
       }
     }
+  }
+
+  /** 批改失败时在详情页右侧栏常驻显示完整错误信息 */
+  renderAIFeedbackError(message) {
+    this.aiContent.innerHTML = `
+      <div class="feedback-error">
+        <p>❌ AI 批改失败：</p>
+        <pre>${escapeHTML(message)}</pre>
+        <p class="feedback-error-hint">
+          请复制上面的完整信息发给开发者；也可先在设置中点击“🔌 测试连接”确认 Key / 模型可用。
+        </p>
+      </div>
+    `;
   }
 }
 

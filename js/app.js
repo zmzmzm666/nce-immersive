@@ -444,10 +444,11 @@ export class App {
     el.className = `toast ${type}`;
     el.textContent = message;
     container.appendChild(el);
+    const duration = type === 'error' ? 5200 : 2600;
     setTimeout(() => {
       el.classList.add('fade-out');
       setTimeout(() => el.remove(), 300);
-    }, 2600);
+    }, duration);
   }
 }
 
