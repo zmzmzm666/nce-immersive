@@ -156,8 +156,26 @@ function parseCompletion(text) {
   } catch (error) {
     throw new Error('AI 返回内容不是有效的 JSON');
   }
-  const content = data?.choices?.[0]?.message?.content;
-  if (!content) throw new Error('AI 返回内容为空');
+  const choice = data?.choices?.[0];
+  const message = choice?.message || {};
+  let content = '';
+  if (typeof message.content === 'string') {
+    content = message.content;
+  } else if (Array.isArray(message.content)) {
+    // 兼容新版 OpenAI 格式：content 可能是文本片段数组
+    content = message.content
+      .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+      .join('');
+  }
+  if (!content) {
+    const details = {
+      finish_reason: choice?.finish_reason ?? null,
+      model: data?.model ?? null,
+      usage: data?.usage ?? null,
+      hasReasoning: Boolean(message.reasoning_content || message.reasoning),
+    };
+    throw new Error(`AI 返回内容为空（${JSON.stringify(details)}）`);
+  }
   return content;
 }
 
@@ -189,6 +207,15 @@ function buildModelsUrl(baseUrl) {
  * @param {Object} [options]
  * @returns {Promise<string>} 模型回复文本
  */
+function buildRequestBody(settings, messages, options) {
+  return {
+    model: settings.model || DEFAULT_SETTINGS.model,
+    messages,
+    temperature: options.temperature ?? 0.3,
+    max_tokens: options.maxTokens ?? 2000,
+  };
+}
+
 export async function chat(messages, options = {}) {
   const settings = getSettings();
   if (!settings.apiKey) {
@@ -196,40 +223,40 @@ export async function chat(messages, options = {}) {
   }
 
   const endpoints = buildEndpoints(settings.apiBaseUrl);
+  const body = buildRequestBody(settings, messages, options);
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${settings.apiKey}`,
+  };
   let lastError = null;
   let corsIssue = false;
   let lastEndpoint = null;
 
+  const attemptDirect = async (endpoint) => {
+    const response = await fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const responseBody = await response.text().catch(() => '');
+      const error = new Error(`AI 请求失败（${response.status}）：${responseBody.slice(0, 300)}`);
+      // 401/403 是鉴权问题，其余非 404 错误直接终止；404 继续尝试下一个端点
+      if (response.status !== 404) error.fatal = true;
+      throw error;
+    }
+    return parseCompletion(await response.text());
+  };
+
   for (const endpoint of endpoints) {
     lastEndpoint = endpoint;
     try {
-      const response = await fetchWithTimeout(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${settings.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: settings.model || DEFAULT_SETTINGS.model,
-          messages,
-          temperature: options.temperature ?? 0.3,
-          max_tokens: options.maxTokens ?? 2000,
-        }),
-      });
-
-      if (!response.ok) {
-        const body = await response.text().catch(() => '');
-        lastError = new Error(`AI 请求失败（${response.status}）：${body.slice(0, 300)}`);
-        if (response.status === 401 || response.status === 403) break;
-        if (response.status === 404) continue;
-        break;
-      }
-
-      return parseCompletion(await response.text());
+      return await attemptDirect(endpoint);
     } catch (error) {
       lastError = error;
       // 网络层错误通常是 CORS 拦截（请求根本没到达服务端）
       if (error instanceof TypeError) corsIssue = true;
+      if (error.fatal) break;
     }
   }
 
@@ -241,15 +268,8 @@ export async function chat(messages, options = {}) {
         const text = await postViaRelay(relayPath, {
           url: lastEndpoint,
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${settings.apiKey}`,
-          },
-          body: {
-            model: settings.model || DEFAULT_SETTINGS.model,
-            messages,
-            temperature: options.temperature ?? 0.3,
-            max_tokens: options.maxTokens ?? 2000,
-          },
+          headers,
+          body,
         });
         return parseCompletion(text);
       } catch (error) {
@@ -262,6 +282,23 @@ export async function chat(messages, options = {}) {
         '本地请用 `node serve.mjs` 启动，线上请部署 Vercel/Netlify 函数；' +
         '或换用支持浏览器直连的服务商（如 OpenAI / DeepSeek）。'
     );
+  }
+
+  // 空内容偶发：自动重试一次（部分网关/模型会间歇性返回空 choices）
+  if (lastError?.message?.includes('AI 返回内容为空')) {
+    try {
+      if (corsIssue) {
+        const relayPath = await detectRelayPath();
+        if (relayPath) {
+          return parseCompletion(
+            await postViaRelay(relayPath, { url: lastEndpoint, method: 'POST', headers, body })
+          );
+        }
+      }
+      return await attemptDirect(lastEndpoint);
+    } catch (error) {
+      lastError = error;
+    }
   }
 
   throw lastError || new Error('AI 请求失败');
@@ -431,7 +468,7 @@ export async function generateCorrection({ chinese, userEnglish, standardEnglish
       },
       { role: 'user', content: userContent },
     ],
-    { temperature: 0.3, maxTokens: 3000 }
+    { temperature: 0.3, maxTokens: 8000 }
   );
   return result;
 }
@@ -493,7 +530,7 @@ export async function generateSummary(exercises) {
       { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
       { role: 'user', content: `以下是用户的回译练习记录（JSON）：\n${JSON.stringify(payload)}` },
     ],
-    { temperature: 0.3, maxTokens: 3000 }
+    { temperature: 0.3, maxTokens: 6000 }
   );
   return result;
 }
