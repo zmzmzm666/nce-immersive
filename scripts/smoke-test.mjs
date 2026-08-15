@@ -571,6 +571,20 @@ try {
     spellingErrors.length === 2 && spellingErrors[0].correct === 'receive',
     'AI 批改拼写错误可解析（JSON 格式）'
   );
+  const mergedChunks = await cdp.eval(`
+    import('/js/ai.js').then(m => m.mergeCorrectionChunks([
+      '句子 1：\\n用户译文：a\\n标准原文：b\\n---\\n{"spelling_errors":[{"wrong":"recieve","correct":"receive"}]}',
+      '句子 5：\\n用户译文：c\\n标准原文：d\\n---\\n总体评价：不错\\n---\\n{"spelling_errors":[{"wrong":"tommorow","correct":"tomorrow"}]}'
+    ]))
+  `);
+  assert(
+    mergedChunks.text.includes('句子 1') &&
+      mergedChunks.text.includes('句子 5') &&
+      mergedChunks.text.includes('总体评价') &&
+      !mergedChunks.text.includes('spelling_errors') &&
+      mergedChunks.spellingErrors.length === 2,
+    '分块批改结果合并正确（序号/总体评价/拼写错误）'
+  );
 
   await cdp.eval(`
     import('/js/data.js').then(async ({ dataService }) => {

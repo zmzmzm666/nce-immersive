@@ -6,7 +6,12 @@
  */
 
 import { dataService } from './data.js';
-import { hasApiKey, generateCorrection, generateSummary, extractSpellingErrors } from './ai.js';
+import {
+  hasApiKey,
+  generateCorrection,
+  generateSummary,
+  mergeCorrectionChunks,
+} from './ai.js';
 import { lookupLocalMeaning } from './dictionary.js';
 
 function formatDate(value) {
@@ -482,11 +487,42 @@ export class TranslationManager {
 
     try {
       const sentences = Array.isArray(item.user_translations) ? item.user_translations : [];
-      const result = await generateCorrection({
-        chinese: sentences.map((s) => s.chinese),
-        userEnglish: sentences.map((s) => s.userEnglish),
-        standardEnglish: sentences.map((s) => s.standardEnglish),
-      });
+      // 分块批改：避免长课文单次生成超过托管函数时限（如 Cloudflare 免费额度 30 秒）
+      const CHUNK_SIZE = 4;
+      const results = [];
+      if (sentences.length > CHUNK_SIZE) {
+        const chunks = [];
+        for (let i = 0; i < sentences.length; i += CHUNK_SIZE) {
+          chunks.push(sentences.slice(i, i + CHUNK_SIZE));
+        }
+        const settled = await Promise.allSettled(
+          chunks.map((chunk, chunkIndex) => {
+            const base = chunkIndex * CHUNK_SIZE;
+            return generateCorrection({
+              chinese: chunk.map((s) => s.chinese),
+              userEnglish: chunk.map((s) => s.userEnglish),
+              standardEnglish: chunk.map((s) => s.standardEnglish),
+              indices: chunk.map((_, j) => base + j + 1),
+            });
+          })
+        );
+        for (const result of settled) {
+          if (result.status === 'fulfilled') results.push(result.value);
+          else throw result.reason;
+        }
+      } else {
+        results.push(
+          await generateCorrection({
+            chinese: sentences.map((s) => s.chinese),
+            userEnglish: sentences.map((s) => s.userEnglish),
+            standardEnglish: sentences.map((s) => s.standardEnglish),
+            indices: sentences.map((_, i) => i + 1),
+          })
+        );
+      }
+
+      const merged = mergeCorrectionChunks(results);
+      const result = merged.text;
 
       const feedback = { processedAt: new Date().toISOString(), result };
       const updated = await dataService.updateTranslation(id, { ai_feedback: feedback });
@@ -496,7 +532,7 @@ export class TranslationManager {
       this.toast('✅ AI 批改完成');
 
       // 提取拼写错误，自动加入生词本（focus=spelling，测验固定考拼写）
-      const spellingErrors = extractSpellingErrors(result);
+      const spellingErrors = merged.spellingErrors;
       let added = 0;
       let skipped = 0;
       for (const error of spellingErrors) {

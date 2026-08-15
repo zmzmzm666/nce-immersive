@@ -130,7 +130,7 @@ async function postViaRelay(path, payload) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
-  }, 30000);
+  }, 120000);
   const text = await response.text();
   if (!response.ok) {
     throw new Error(`AI 请求失败（${response.status}）：${text.slice(0, 300)}`);
@@ -437,7 +437,8 @@ export const CORRECTION_SYSTEM_PROMPT = `你是一位严厉但专业的英语语
 
 最后，给出一个**总体评价**（50字以内），指出用户最需要加强的一个方面（如"注意过去时态"）。
 
-注意：如果某句完全正确，请直接输出"✅ 完全正确"，不需要强行挑错。`;
+注意：如果某句完全正确，请直接输出"✅ 完全正确"，不需要强行挑错。
+句子编号以第 4 段提供的序号为准（序号可能不从 1 开始），输出"句子 N："时必须使用该序号。`;
 
 // 拼写错误提取补充要求（追加到批改提示词末尾）
 export const CORRECTION_SPELLING_EXTRACT_REQUIREMENT = `
@@ -448,7 +449,13 @@ export const CORRECTION_SPELLING_EXTRACT_REQUIREMENT = `
   {"spelling_errors":[{"wrong":"错误单词","correct":"正确单词"}]}
 - 没有拼写错误时输出 {"spelling_errors":[]}；JSON 只用于提取，不需要额外解释。`;
 
-export async function generateCorrection({ chinese, userEnglish, standardEnglish }) {
+export async function generateCorrection({ chinese, userEnglish, standardEnglish, indices }) {
+  const count = Math.max(chinese.length, userEnglish.length, standardEnglish.length);
+  const sentenceIndices =
+    Array.isArray(indices) && indices.length === count
+      ? indices
+      : Array.from({ length: count }, (_, i) => i + 1);
+
   const userContent = [
     '1. 中文原文（逐句）：',
     JSON.stringify(chinese, null, 2),
@@ -458,6 +465,9 @@ export async function generateCorrection({ chinese, userEnglish, standardEnglish
     '',
     '3. 标准英文原文（逐句）：',
     JSON.stringify(standardEnglish, null, 2),
+    '',
+    '4. 句子序号（与上面三条数组一一对应，输出"句子 N："时必须使用该序号，序号可能不从 1 开始）：',
+    JSON.stringify(sentenceIndices, null, 2),
   ].join('\n');
 
   const result = await chat(
@@ -471,6 +481,53 @@ export async function generateCorrection({ chinese, userEnglish, standardEnglish
     { temperature: 0.3, maxTokens: 8000 }
   );
   return result;
+}
+
+/**
+ * 合并分块批改结果：
+ * - 提取所有"句子 N："块，按原始顺序拼接
+ * - 保留最后的"总体评价"
+ * - 汇总各块的拼写错误（去重），并从显示文本中剔除 JSON 附录
+ * @returns {{text: string, spellingErrors: Array<{wrong: string, correct: string}>}}
+ */
+export function mergeCorrectionChunks(chunks) {
+  const sentenceBlocks = [];
+  const otherBlocks = [];
+  let summary = '';
+  const spellingErrors = [];
+
+  for (const chunk of chunks) {
+    const blocks = String(chunk || '').split(/\n?\s*---\s*\n?/);
+    for (const block of blocks) {
+      const text = block.trim();
+      if (!text) continue;
+      if (/^句子\s*\d+/.test(text)) {
+        sentenceBlocks.push(text);
+      } else if (/总体评价/.test(text)) {
+        summary = text;
+      } else if (!/^\s*\{.*\}\s*$/s.test(text)) {
+        otherBlocks.push(text);
+      }
+    }
+    spellingErrors.push(...extractSpellingErrors(chunk));
+  }
+
+  const seen = new Set();
+  const uniqueErrors = spellingErrors.filter((error) => {
+    if (seen.has(error.correct)) return false;
+    seen.add(error.correct);
+    return true;
+  });
+
+  const text = [
+    ...sentenceBlocks.map((block) => `---\n${block}`),
+    ...otherBlocks.map((block) => `---\n${block}`),
+    summary ? `---\n${summary}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return { text, spellingErrors: uniqueErrors };
 }
 
 // =========================================================================
