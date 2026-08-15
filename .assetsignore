@@ -1,0 +1,4 @@
+# Cloudflare Pages 部署时不上传这些目录，避免静态文件遮蔽同名 Functions
+api
+netlify
+.github

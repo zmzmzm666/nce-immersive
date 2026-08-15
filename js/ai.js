@@ -96,33 +96,48 @@ const RELAY_CANDIDATES = [
   '/.netlify/functions/ai', // Netlify Functions
 ];
 
-let relayState = { checked: false, path: null };
+let relayState = { path: null, checkedAt: 0, probing: null };
 
 /**
  * 探测可用的同源转发接口（结果缓存，避免每次请求都探测）
  * @returns {Promise<string|null>}
  */
 async function detectRelayPath() {
-  if (relayState.checked) return relayState.path;
-  relayState.checked = true;
+  if (relayState.path) return relayState.path;
+  if (relayState.probing) return relayState.probing;
 
-  for (const candidate of RELAY_CANDIDATES) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const response = await fetch(`${candidate}?probe=1`, {
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (response.ok) {
-        relayState.path = candidate;
-        break;
-      }
-    } catch {
-      // 尝试下一个候选地址
-    }
+  // 探测失败后 5 秒内不重复探测，之后自动重试（避免偶发失败被永久缓存）
+  if (relayState.checkedAt && Date.now() - relayState.checkedAt < 5000) {
+    return null;
   }
-  return relayState.path;
+  relayState.checkedAt = Date.now();
+
+  relayState.probing = (async () => {
+    for (const candidate of RELAY_CANDIDATES) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const response = await fetch(`${candidate}?probe=1`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        clearTimeout(timer);
+        if (response.ok) {
+          relayState.path = candidate;
+          break;
+        }
+      } catch {
+        // 尝试下一个候选地址
+      }
+    }
+    return relayState.path;
+  })();
+
+  try {
+    return await relayState.probing;
+  } finally {
+    relayState.probing = null;
+  }
 }
 
 async function postViaRelay(path, payload) {
