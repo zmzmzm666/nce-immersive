@@ -574,7 +574,7 @@ try {
   const mergedChunks = await cdp.eval(`
     import('/js/ai.js').then(m => m.mergeCorrectionChunks([
       '句子 1：\\n用户译文：a\\n标准原文：b\\n---\\n{"spelling_errors":[{"wrong":"recieve","correct":"receive"}]}',
-      '句子 5：\\n用户译文：c\\n标准原文：d\\n---\\n总体评价：不错\\n---\\n{"spelling_errors":[{"wrong":"tommorow","correct":"tomorrow"}]}'
+      '句子 5：\\n用户译文：c\\n标准原文：d\\n---\\n总体评价：不错 \\u0060\\u0060\\u0060json {"spelling_errors":[{"wrong":"tommorow","correct":"tomorrow"}]}\\u0060\\u0060\\u0060'
     ]))
   `);
   assert(
@@ -584,6 +584,15 @@ try {
       !mergedChunks.text.includes('spelling_errors') &&
       mergedChunks.spellingErrors.length === 2,
     '分块批改结果合并正确（序号/总体评价/拼写错误）'
+  );
+  const feedbackHtml = await cdp.eval(`
+    window.app.translationManager.formatFeedback(
+      '总体评价：不错 \\u0060\\u0060\\u0060json {"spelling_errors":[{"wrong":"a","correct":"b"}]}\\u0060\\u0060\\u0060'
+    )
+  `);
+  assert(
+    feedbackHtml.includes('总体评价') && !feedbackHtml.includes('spelling_errors'),
+    '旧记录详情展示时自动清理 JSON 附录'
   );
 
   await cdp.eval(`

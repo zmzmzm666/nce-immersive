@@ -535,14 +535,23 @@ export function mergeCorrectionChunks(chunks) {
   });
 
   const text = [
-    ...sentenceBlocks.map((block) => `---\n${block}`),
-    ...otherBlocks.map((block) => `---\n${block}`),
-    summary ? `---\n${summary}` : '',
+    ...sentenceBlocks.map((block) => `---\n${stripJsonFragments(block)}`),
+    ...otherBlocks.map((block) => `---\n${stripJsonFragments(block)}`),
+    summary ? `---\n${stripJsonFragments(summary)}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 
   return { text, spellingErrors: uniqueErrors };
+}
+
+/** 从批改文本中剔除内嵌的 JSON 代码块 / spelling_errors 对象 */
+function stripJsonFragments(text) {
+  return String(text || '')
+    .replace(/```json\s*\{[\s\S]*?\}\s*```/gi, '')
+    .replace(/\{\s*"spelling_errors"\s*:[\s\S]*?\}/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 // =========================================================================

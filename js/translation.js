@@ -407,7 +407,12 @@ export class TranslationManager {
    * 将 AI 固定格式文本渲染为卡片
    */
   formatFeedback(text) {
-    const blocks = String(text)
+    // 兼容旧记录：剔除内嵌的 JSON 代码块 / spelling_errors 对象
+    const cleaned = String(text)
+      .replace(/```json\s*\{[\s\S]*?\}\s*```/gi, '')
+      .replace(/\{\s*"spelling_errors"\s*:[\s\S]*?\}/g, '');
+
+    const blocks = cleaned
       .split(/\n?\s*---\s*\n?/)
       .map((block) => block.trim())
       .filter(Boolean);
