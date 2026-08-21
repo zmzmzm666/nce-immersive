@@ -1,4 +1,4 @@
-# 🚀 NCE 沉浸学习 · v0.1.0 部署清单
+# 🚀 NCE 沉浸学习 · v0.1.2 部署清单
 
 本项目是纯静态站点 + 两个 Serverless 转发函数，全部使用免费额度即可运行：
 
@@ -6,7 +6,7 @@
 - **Supabase**：数据库 + 用户认证（免费额度足够个人使用）
 - **Vercel 或 Netlify**：前端静态托管 + AI 转发函数（免费额度足够）
 
-> 本地仓库已经完成 v0.1.0 的所有准备（版本号、`vercel.json`、`netlify.toml`、环境变量注入脚本），
+> 本地仓库已经完成 v0.1.2 的所有准备（版本号、`vercel.json`、`netlify.toml`、环境变量注入脚本），
 > 下面每一步都标注了“需要你操作”或“可以交给我”。
 
 ---
@@ -45,7 +45,7 @@ git push --tags
    - 等待 1-2 分钟创建完成；
 3. 进入项目后，左侧 **SQL Editor → New query**，把仓库里的 [supabase/schema.sql](supabase/schema.sql) 全部内容粘贴进去，点 **Run**；
 
-> 如果之前已经执行过旧版 schema，重新执行一次即可：v0.1.1 的语句是可重复执行的，只会新增 `vocabulary.focus` 列，不影响已有数据。
+> 如果之前已经执行过旧版 schema，重新执行一次即可：v0.1.2 的语句是可重复执行的，会新增 `vocabulary.focus` 列、清理历史重复生词，并创建数据库唯一约束，不影响已有数据。
 4. 左侧 **Project Settings → API**（或 Dashboard 首页的 Connect 弹窗），复制：
    - **Project URL**（形如 `https://xxxx.supabase.co`）
    - **anon public key**（形如 `eyJhbGciOi...`）

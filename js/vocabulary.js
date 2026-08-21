@@ -67,6 +67,37 @@ export class VocabularyManager {
 
     this.startQuizBtn.addEventListener('click', () => this.startQuiz());
     this.quizCloseBtn.addEventListener('click', () => this.exitQuiz());
+    document.addEventListener('keydown', (event) => this.handleQuizKeydown(event));
+  }
+
+  /**
+   * 测验快捷键：
+   * - 选择题按 1/2/3/4 快速选择
+   * - 拼写题/选择题出现结果后按 Enter 进入下一题
+   */
+  handleQuizKeydown(event) {
+    if (!this.quiz) return;
+
+    const nextBtn = this.quizBody.querySelector('.quiz-next');
+    const hasResult = nextBtn && !nextBtn.classList.contains('hidden');
+
+    if (event.key === 'Enter' && hasResult) {
+      event.preventDefault();
+      nextBtn.click();
+      return;
+    }
+
+    const choiceButtons = Array.from(this.quizBody.querySelectorAll('.quiz-choice'));
+    if (!choiceButtons.length) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!['1', '2', '3', '4'].includes(event.key)) return;
+
+    const index = Number(event.key) - 1;
+    const button = choiceButtons[index];
+    if (button && !button.disabled) {
+      event.preventDefault();
+      button.click();
+    }
   }
 
   async refresh() {
@@ -379,6 +410,7 @@ export class VocabularyManager {
     this.quizProgress.textContent = `${this.quiz.completed}/${this.quiz.total}`;
     this.queueForRetry(item, correct, achieved);
     nextBtn.classList.remove('hidden');
+nextBtn.focus();
   }
 
   async handleSpelling(item, answer, input) {
@@ -407,6 +439,7 @@ export class VocabularyManager {
     this.quizProgress.textContent = `${this.quiz.completed}/${this.quiz.total}`;
     this.queueForRetry(item, correct, achieved);
     nextBtn.classList.remove('hidden');
+nextBtn.focus();
   }
 
   queueForRetry(item, correct, achieved) {

@@ -418,13 +418,18 @@ export class App {
     try {
       const manualMeaning = this.wordPopup
         .querySelector('#manualMeaningInput')?.value?.trim();
-      await dataService.addVocabulary({
-        word: result.word,
-        meaning:
+      const meaning =
           manualMeaning ||
-          `${result.pos ? result.pos + ' ' : ''}${result.meaning}`.trim(),
-        source_lesson: meta.lessonId || '',
-      });
+          `${result.pos ? result.pos + ' ' : ''}${result.meaning}`.trim();
+        if (!meaning) {
+          this.toast('未查询到释义，请先手动填写中文释义，避免生词本出现“暂无翻译”', 'error');
+          return;
+        }
+        await dataService.addVocabulary({
+          word: result.word,
+          meaning,
+          source_lesson: meta.lessonId || '',
+        });
       this.toast(`✅ 已将 “${result.word}” 加入生词本`);
       this.vocabManager.refresh();
       this.hideWordPopups();

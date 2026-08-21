@@ -11,8 +11,9 @@ import {
   generateCorrection,
   generateSummary,
   mergeCorrectionChunks,
+  stripJsonFragments,
 } from './ai.js';
-import { lookupLocalMeaning } from './dictionary.js';
+import { lookupLocalMeaning, lookupWord } from './dictionary.js';
 
 function formatDate(value) {
   if (!value) return '未知';
@@ -217,9 +218,10 @@ export class TranslationManager {
       this.toast('未找到该总结', 'error');
       return;
     }
-    this.lastSummaryText = item.summary || '';
+    const cleanedSummary = stripJsonFragments(item.summary || '');
+    this.lastSummaryText = cleanedSummary;
     this.summaryContent.innerHTML = this.lastSummaryText
-      ? renderMarkdown(this.lastSummaryText)
+      ? renderMarkdown(cleanedSummary)
       : '<p class="placeholder">总结内容为空</p>';
     this.summaryCopyBtn.disabled = !this.lastSummaryText;
     this.openSummary();
@@ -257,7 +259,7 @@ export class TranslationManager {
   setSummaryLoading() {
     this.summaryContent.innerHTML = `
       <div class="summary-loading">
-        <p>⏳ 正在分析 ${this.items.length} 次回译练习，请稍候...</p>
+        <p>⏳ 正在分析最近的 ${Math.min(this.items.length, 10)} 次回译练习（共 ${this.items.length} 次），请稍候...</p>
       </div>
     `;
   }
@@ -278,16 +280,31 @@ export class TranslationManager {
     this.summaryBtn.disabled = true;
 
     try {
-      const summary = await generateSummary(this.items);
-      this.lastSummaryText = summary;
-      this.summaryContent.innerHTML = renderMarkdown(summary);
+      let summary;
+        try {
+          summary = await generateSummary(this.items);
+        } catch (summaryError) {
+          const summaryErrorMessage = summaryError.message || '';
+          // 练习较多时可能超出模型上下文/请求大小，自动降级为最近 5 条再试一次
+          if (
+            this.items.length > 5 &&
+            /(context|token|too large|请求过大|超长|maximum)/i.test(summaryErrorMessage)
+          ) {
+            summary = await generateSummary(this.items.slice(0, 5), { maxExercises: 5 });
+          } else {
+            throw summaryError;
+          }
+        }
+        const cleanedSummary = stripJsonFragments(summary);
+      this.lastSummaryText = cleanedSummary;
+      this.summaryContent.innerHTML = renderMarkdown(cleanedSummary);
       this.summaryCopyBtn.disabled = false;
 
       // 保存为可回看的用户数据条目
       try {
         const saved = await dataService.addSummary({
-          summary,
-          exercise_count: this.items.length,
+          summary: cleanedSummary,
+          exercise_count: Math.min(this.items.length, 10),
         });
         this.summaries = [saved, ...this.summaries];
         this.renderList();
@@ -338,7 +355,9 @@ export class TranslationManager {
   }
 
   async saveExercise(lessonMeta, sentences) {
-    const filled = sentences.filter((sentence) => sentence.userEnglish.trim());
+    const filled = sentences.filter(
+      (sentence) => sentence.userEnglish && String(sentence.userEnglish).trim()
+    );
     if (!filled.length) {
       this.toast('请至少填写一句回译内容', 'error');
       return null;
@@ -347,7 +366,7 @@ export class TranslationManager {
       const record = await dataService.addTranslation({
         lesson_id: lessonMeta.lessonId,
         lesson_title: lessonMeta.lessonTitle,
-        user_translations: sentences,
+        user_translations: filled,
       });
       this.toast('✅ 回译已保存');
       this.refresh();
@@ -372,9 +391,9 @@ export class TranslationManager {
     this.detailTitle.textContent = item.lesson_title || item.lesson_id || '回译详情';
     this.detailTime.textContent = `完成于 ${formatDate(item.completed_at)}`;
 
-    const sentences = Array.isArray(item.user_translations) ? item.user_translations : [];
-    this.detailContent.innerHTML = sentences.length
-      ? sentences
+    const detailSentences = Array.isArray(item.user_translations) ? item.user_translations : [];
+    this.detailContent.innerHTML = detailSentences.length
+      ? detailSentences
           .map(
             (sentence, index) => `
             <div class="sentence-pair">
@@ -408,9 +427,9 @@ export class TranslationManager {
    */
   formatFeedback(text) {
     // 兼容旧记录：剔除内嵌的 JSON 代码块 / spelling_errors 对象
-    const cleaned = String(text)
-      .replace(/```json\s*\{[\s\S]*?\}\s*```/gi, '')
-      .replace(/\{\s*"spelling_errors"\s*:[\s\S]*?\}/g, '');
+    const cleaned = stripJsonFragments(text);
+      
+      ;
 
     const blocks = cleaned
       .split(/\n?\s*---\s*\n?/)
@@ -491,7 +510,16 @@ export class TranslationManager {
     }
 
     try {
-      const sentences = Array.isArray(item.user_translations) ? item.user_translations : [];
+      const rawSentences = Array.isArray(item.user_translations) ? item.user_translations : [];
+        const sentences = rawSentences.filter((s) => s.userEnglish && String(s.userEnglish).trim());
+        if (!sentences.length) {
+          this.toast('该条回译记录没有可批改的句子', 'error');
+          return;
+        }
+        const toOriginalIndex = (sentence, fallback) =>
+          Number.isFinite(Number(sentence?.sentenceIndex))
+            ? Number(sentence.sentenceIndex) + 1
+            : fallback;
       // 分块批改：避免长课文单次生成超过托管函数时限（如 Cloudflare 免费额度 30 秒）
       const CHUNK_SIZE = 4;
       const results = [];
@@ -507,7 +535,7 @@ export class TranslationManager {
               chinese: chunk.map((s) => s.chinese),
               userEnglish: chunk.map((s) => s.userEnglish),
               standardEnglish: chunk.map((s) => s.standardEnglish),
-              indices: chunk.map((_, j) => base + j + 1),
+              indices: chunk.map((s, j) => toOriginalIndex(s, base + j + 1)),
             });
           })
         );
@@ -521,7 +549,7 @@ export class TranslationManager {
             chinese: sentences.map((s) => s.chinese),
             userEnglish: sentences.map((s) => s.userEnglish),
             standardEnglish: sentences.map((s) => s.standardEnglish),
-            indices: sentences.map((_, i) => i + 1),
+            indices: sentences.map((s, i) => toOriginalIndex(s, i + 1)),
           })
         );
       }
@@ -542,7 +570,19 @@ export class TranslationManager {
       let skipped = 0;
       for (const error of spellingErrors) {
         try {
-          const meaning = await lookupLocalMeaning(error.correct);
+          let meaning = await lookupLocalMeaning(error.correct);
+            if (!meaning) {
+              try {
+                const looked = await lookupWord(error.correct);
+                meaning = looked?.meaning || '';
+              } catch (lookupError) {
+                // 保持无释义状态，由下方跳过逻辑处理
+              }
+            }
+            if (!meaning) {
+              skipped += 1;
+              continue;
+            }
           await dataService.addVocabulary({
             word: error.correct,
             meaning,

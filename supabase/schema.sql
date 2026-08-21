@@ -69,6 +69,23 @@ alter table public.vocabulary add column if not exists focus text not null defau
   check (focus in ('all', 'spelling'));
 
 create index if not exists vocabulary_user_idx on public.vocabulary (user_id, status);
+-- v0.1.2：清理历史重复生词，并增加数据库唯一约束，防止生词本重复
+-- 保留每个用户/单词中最早一条；若最早一条无释义，则优先保留有释义的
+with ranked as (
+  select
+    id,
+    row_number() over (
+      partition by user_id, lower(btrim(word))
+      order by (meaning <> '') desc, added_at asc, id asc
+    ) as rn
+  from public.vocabulary
+)
+delete from public.vocabulary v
+using ranked r
+where v.id = r.id and r.rn > 1;
+
+create unique index if not exists vocabulary_user_word_unique
+  on public.vocabulary (user_id, lower(btrim(word)));
 
 alter table public.vocabulary enable row level security;
 

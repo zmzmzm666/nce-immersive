@@ -7,6 +7,7 @@
  */
 
 import { isSupabaseConfigured, SUPABASE_CONFIG } from './supabase-config.js';
+import { lookupLocalMeaning } from './dictionary.js';
 
 const LOCAL_KEYS = {
   session: 'nce.local.session',
@@ -75,6 +76,38 @@ function writeLocalJSON(key, value) {
 
 function nowISO() {
   return new Date().toISOString();
+}
+
+/**
+ * 历史数据中可能已经存在重复生词（旧版本 Supabase 未做唯一约束）。
+ * 展示层按“小写单词”去重，优先保留有释义、且状态更靠前的记录，避免用户看到重复卡片。
+ */
+function dedupeVocabulary(rows) {
+  const map = new Map();
+  for (const row of rows || []) {
+    const key = String(row.word || '').trim().toLowerCase();
+    if (!key) continue;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, row);
+      continue;
+    }
+    const score = (row.meaning ? 2 : 0) + (row.status === 'learning' ? 1 : 0);
+    const existingScore = (existing.meaning ? 2 : 0) + (existing.status === 'learning' ? 1 : 0);
+    if (score > existingScore) map.set(key, row);
+  }
+  return Array.from(map.values());
+}
+
+/** 历史生词若没有释义，尝试用内置词典自动补齐，减少“暂无翻译/暂无释义” */
+async function fillMissingVocabularyMeanings(rows) {
+  return Promise.all(
+    (rows || []).map(async (row) => {
+      if (row.meaning) return row;
+      const meaning = await lookupLocalMeaning(row.word || '');
+      return meaning ? { ...row, meaning } : row;
+    })
+  );
 }
 
 export class DataService {
@@ -289,7 +322,9 @@ export class DataService {
 
   async listVocabulary() {
     if (this.mode === 'local') {
-      return readLocalJSON(LOCAL_KEYS.vocabulary, []);
+      return await fillMissingVocabularyMeanings(
+        dedupeVocabulary(readLocalJSON(LOCAL_KEYS.vocabulary, []))
+      );
     }
     const client = await this.getSupabaseClient();
     const { data, error } = await client
@@ -297,14 +332,18 @@ export class DataService {
       .select('*')
       .order('added_at', { ascending: false });
     if (error) throw error;
-    return data || [];
+    return await fillMissingVocabularyMeanings(dedupeVocabulary(data || []));
   }
 
   async addVocabulary(entry) {
+    const word = String(entry.word || '').trim();
+    const meaning = String(entry.meaning || '').trim();
+    if (!word) throw new Error('单词不能为空。');
+
     if (this.mode === 'local') {
       const rows = readLocalJSON(LOCAL_KEYS.vocabulary, []);
       const exists = rows.some(
-        (row) => row.word.toLowerCase() === String(entry.word).toLowerCase()
+        (row) => String(row.word).toLowerCase() === word.toLowerCase()
       );
       if (exists) {
         throw new Error('该单词已在生词本中。');
@@ -312,8 +351,8 @@ export class DataService {
       const row = {
         id: crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random()}`,
         user_id: LOCAL_USER_ID,
-        word: entry.word,
-        meaning: entry.meaning || '',
+        word,
+        meaning,
         source_lesson: entry.source_lesson || '',
         added_at: entry.added_at || nowISO(),
         status: 'learning',
@@ -328,17 +367,35 @@ export class DataService {
     }
 
     const client = await this.getSupabaseClient();
+const userId = this.user?.id;
+      if (!userId) throw new Error('请先登录。');
+    // 先做应用层防重，避免并发/历史重复继续新增；数据库唯一索引兜底
+    const { data: existing, error: queryError } = await client
+      .from('vocabulary')
+      .select('id')
+      .eq('user_id', userId)
+      .ilike('word', word);
+    if (queryError) throw queryError;
+    if (existing && existing.length) {
+      throw new Error('该单词已在生词本中。');
+    }
+
     const { data, error } = await client
       .from('vocabulary')
       .insert({
-        word: entry.word,
-        meaning: entry.meaning || '',
+        word,
+        meaning,
         source_lesson: entry.source_lesson || '',
         focus: entry.focus || 'all',
       })
       .select()
       .single();
-    if (error) throw error;
+    if (error) {
+      if (error.code === '23505') {
+        throw new Error('该单词已在生词本中。');
+      }
+      throw error;
+    }
     return data;
   }
 
@@ -539,7 +596,7 @@ export class DataService {
 
   async replaceAllData({ vocabulary = [], translations = [], summaries = [] }) {
     if (this.mode === 'local') {
-      writeLocalJSON(LOCAL_KEYS.vocabulary, vocabulary);
+      writeLocalJSON(LOCAL_KEYS.vocabulary, dedupeVocabulary(vocabulary));
       writeLocalJSON(LOCAL_KEYS.translations, translations);
       writeLocalJSON(LOCAL_KEYS.summaries, summaries);
       return;
@@ -553,12 +610,17 @@ export class DataService {
     await client.from('translation_exercises').delete().eq('user_id', userId);
     await client.from('ai_summaries').delete().eq('user_id', userId);
 
-    const vocabRows = vocabulary.map(({ id, user_id, ...rest }) => rest);
+    const vocabRows = vocabulary.map(({ id, user_id, ...rest }) => ({
+        ...rest,
+        word: String(rest.word || '').trim(),
+        meaning: String(rest.meaning || '').trim(),
+      }));
     const translationRows = translations.map(({ id, user_id, ...rest }) => rest);
     const summaryRows = summaries.map(({ id, user_id, ...rest }) => rest);
 
-    if (vocabRows.length) {
-      const { error: vErr } = await client.from('vocabulary').insert(vocabRows);
+    const vocabRowsUnique = dedupeVocabulary(vocabRows);
+      if (vocabRowsUnique.length) {
+      const { error: vErr } = await client.from('vocabulary').insert(vocabRowsUnique);
       if (vErr) throw vErr;
     }
     if (translationRows.length) {

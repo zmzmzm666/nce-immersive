@@ -471,18 +471,21 @@ export async function generateCorrection({ chinese, userEnglish, standardEnglish
       ? indices
       : Array.from({ length: count }, (_, i) => i + 1);
 
+  const formatList = (arr) =>
+    (arr || []).map((s, i) => `句子 ${sentenceIndices[i] ?? i + 1}：${s || '(未填写)'}`).join('\n');
+
   const userContent = [
     '1. 中文原文（逐句）：',
-    JSON.stringify(chinese, null, 2),
+    formatList(chinese),
     '',
     '2. 用户回译的英文（逐句）：',
-    JSON.stringify(userEnglish, null, 2),
+    formatList(userEnglish),
     '',
     '3. 标准英文原文（逐句）：',
-    JSON.stringify(standardEnglish, null, 2),
+    formatList(standardEnglish),
     '',
-    '4. 句子序号（与上面三条数组一一对应，输出"句子 N："时必须使用该序号，序号可能不从 1 开始）：',
-    JSON.stringify(sentenceIndices, null, 2),
+    '4. 句子序号（与上面每条一一对应，输出"句子 N："时必须使用该序号）：',
+    sentenceIndices.join('、'),
   ].join('\n');
 
   const result = await chat(
@@ -533,6 +536,11 @@ export function mergeCorrectionChunks(chunks) {
     seen.add(error.correct);
     return true;
   });
+sentenceBlocks.sort((a, b) => {
+      const na = Number(/^句子\s*(\d+)/.exec(a)?.[1]);
+      const nb = Number(/^句子\s*(\d+)/.exec(b)?.[1]);
+      return (Number.isFinite(na) ? na : 0) - (Number.isFinite(nb) ? nb : 0);
+    });
 
   const text = [
     ...sentenceBlocks.map((block) => `---\n${stripJsonFragments(block)}`),
@@ -545,13 +553,62 @@ export function mergeCorrectionChunks(chunks) {
   return { text, spellingErrors: uniqueErrors };
 }
 
+function looksLikeJsonCandidate(text) {
+  const trimmed = String(text || '').trim();
+  return trimmed.startsWith('{') && trimmed.endsWith('}') && /"spelling_errors"\s*:/.test(trimmed);
+}
+
+/** 删除文本中独立的 JSON 对象（平衡花括号，避免正则误删嵌套对象） */
+function removeStandaloneSpellingJson(text) {
+  let result = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '{') {
+      let depth = 0;
+      let j = i;
+      let inString = false;
+      let escaped = false;
+      for (; j < text.length; j++) {
+        const ch = text[j];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') inString = false;
+        } else {
+          if (ch === '"') inString = true;
+          else if (ch === '{') depth += 1;
+          else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) {
+              j += 1;
+              break;
+            }
+          }
+        }
+      }
+      if (depth === 0 && looksLikeJsonCandidate(text.slice(i, j))) {
+        i = j;
+        continue;
+      }
+    }
+    result += text[i];
+    i += 1;
+  }
+  return result;
+}
+
 /** 从批改文本中剔除内嵌的 JSON 代码块 / spelling_errors 对象 */
-function stripJsonFragments(text) {
-  return String(text || '')
-    .replace(/```json\s*\{[\s\S]*?\}\s*```/gi, '')
-    .replace(/\{\s*"spelling_errors"\s*:[\s\S]*?\}/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+export function stripJsonFragments(text) {
+  let result = String(text || '');
+  result = result.replace(/```(?:json)?\s*([\s\S]*?)```/gi, (match, code) => {
+    const trimmed = code.trim();
+    if (/"spelling_errors"\s*:/.test(trimmed)) {
+      return '';
+    }
+    return match;
+  });
+  result = removeStandaloneSpellingJson(result);
+  return result.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // =========================================================================
@@ -585,33 +642,42 @@ export const SUMMARY_SYSTEM_PROMPT = `你是一位专业且严厉的英语学习
 - 语气要鼓励但具体，指出问题要给出证据；
 - 如果练习记录很少，就基于现有少量内容给出诚实的初步判断，不要强行套模板。`;
 
+const MAX_SUMMARY_EXERCISES = 10;
+const MAX_SUMMARY_SENTENCE_LENGTH = 200;
+const MAX_SUMMARY_FEEDBACK_LENGTH = 800;
+
 /**
  * 生成回译练习整体总结
  * @param {Array<Object>} exercises - 回译练习记录（dataService.listTranslations 的结果）
+ * @param {Object} [options]
+ * @param {number} [options.maxExercises] - 最多取最近多少条练习，避免请求体过大
  * @returns {Promise<string>} AI 总结文本
  */
-export async function generateSummary(exercises) {
-  const payload = (Array.isArray(exercises) ? exercises : []).map((exercise) => ({
-    lesson: exercise.lesson_title || exercise.lesson_id || '未知课文',
-    time: exercise.completed_at || '',
-    sentences: (Array.isArray(exercise.user_translations) ? exercise.user_translations : [])
-      .filter((sentence) => sentence.userEnglish && String(sentence.userEnglish).trim())
-      .map((sentence) => ({
-        chinese: sentence.chinese || '',
-        userEnglish: sentence.userEnglish || '',
-        standardEnglish: sentence.standardEnglish || '',
-      })),
-    aiFeedback: exercise.ai_feedback?.result
-      ? String(exercise.ai_feedback.result).slice(0, 1200)
-      : '',
-  }));
+export async function generateSummary(exercises, options = {}) {
+  const maxExercises = options.maxExercises || MAX_SUMMARY_EXERCISES;
+  const payload = (Array.isArray(exercises) ? exercises : [])
+    .slice(0, maxExercises)
+    .map((exercise) => ({
+      lesson: exercise.lesson_title || exercise.lesson_id || '未知课文',
+      time: exercise.completed_at || '',
+      sentences: (Array.isArray(exercise.user_translations) ? exercise.user_translations : [])
+        .filter((sentence) => sentence.userEnglish && String(sentence.userEnglish).trim())
+        .map((sentence) => ({
+          chinese: String(sentence.chinese || '').slice(0, MAX_SUMMARY_SENTENCE_LENGTH),
+          userEnglish: String(sentence.userEnglish || '').slice(0, MAX_SUMMARY_SENTENCE_LENGTH),
+          standardEnglish: String(sentence.standardEnglish || '').slice(0, MAX_SUMMARY_SENTENCE_LENGTH),
+        })),
+      aiFeedback: exercise.ai_feedback?.result
+        ? stripJsonFragments(String(exercise.ai_feedback.result)).slice(0, MAX_SUMMARY_FEEDBACK_LENGTH)
+        : '',
+    }));
 
   const result = await chat(
     [
       { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
       { role: 'user', content: `以下是用户的回译练习记录（JSON）：\n${JSON.stringify(payload)}` },
     ],
-    { temperature: 0.3, maxTokens: 6000 }
+    { temperature: 0.3, maxTokens: 4000 }
   );
   return result;
 }
