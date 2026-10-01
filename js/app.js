@@ -12,6 +12,7 @@ import { TranslationManager } from './translation.js';
 import { SettingsManager } from './settings.js';
 import { ReadingSystem } from './ReadingSystem.js';
 import { lookupWord } from './dictionary.js';
+import { createSpeakerButton } from './pronunciation.js';
 
 const VIEW_IDS = [
   'playerView',
@@ -76,8 +77,11 @@ export class App {
     this.bindBackTranslateSave();
     this.bindConfirmModal();
 
-    const { user, mode } = await dataService.init();
-    if (user) {
+    const { user, mode, recovery } = await dataService.init();
+    if (user && recovery) {
+      // 通过“找回密码”邮件链接回跳：展示设置新密码表单，而非直接进入应用
+      this.authManager.showResetPassword();
+    } else if (user) {
       this.enterApp(user, mode);
     } else {
       this.authManager.show();
@@ -333,6 +337,11 @@ export class App {
     this.wordPopup.querySelector('#addVocabBtn').addEventListener('click', () => {
       this.addToVocabulary(result);
     });
+
+    // 单词旁的小喇叭：点击播放读音
+    this.wordPopup
+      .querySelector('.word-popup-head')
+      ?.appendChild(createSpeakerButton(result.word));
   }
 
   renderAuxPopup(result, anchor) {
@@ -389,6 +398,11 @@ export class App {
     this.phrasesPopup.querySelector('#addBaseVocabBtn')?.addEventListener('click', () => {
       this.addToVocabulary(result.baseWord);
     });
+
+    // 原词旁的小喇叭
+    this.phrasesPopup
+      .querySelector('.aux-base-head')
+      ?.appendChild(createSpeakerButton(result.baseWord.word));
   }
 
   positionPopup(popup, anchor, offsetX = 0) {

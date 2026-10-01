@@ -46,6 +46,9 @@
         <input type="password" name="password" placeholder="请输入密码" required minlength="6" />
       </label>
       <button type="submit" class="primary-btn auth-submit">登 录</button>
+      <div class="auth-links-row">
+        <button type="button" id="forgotPasswordBtn" class="auth-link-btn">忘记密码？</button>
+      </div>
     </form>
 
     <form id="registerForm" class="auth-form hidden" autocomplete="on">
@@ -62,6 +65,33 @@
         <input type="password" name="password" placeholder="至少 6 位" required minlength="6" />
       </label>
       <button type="submit" class="primary-btn auth-submit">注 册</button>
+    </form>
+
+    <form id="forgotForm" class="auth-form hidden" autocomplete="on">
+      <p class="auth-form-title">🔑 找回密码</p>
+      <p class="auth-form-desc">输入注册邮箱，系统将发送一封密码重置邮件到您的邮箱。</p>
+      <label>
+        <span>注册邮箱</span>
+        <input type="email" name="email" placeholder="you@example.com" required />
+      </label>
+      <button type="submit" class="primary-btn auth-submit">发送重置邮件</button>
+      <div class="auth-links-row">
+        <button type="button" id="backToLoginBtn" class="auth-link-btn">← 返回登录</button>
+      </div>
+    </form>
+
+    <form id="resetPasswordForm" class="auth-form hidden" autocomplete="on">
+      <p class="auth-form-title">🔑 设置新密码</p>
+      <p class="auth-form-desc">您已通过邮箱验证，请为账号设置一个新密码。</p>
+      <label>
+        <span>新密码</span>
+        <input type="password" name="password" placeholder="至少 6 位" required minlength="6" />
+      </label>
+      <label>
+        <span>确认新密码</span>
+        <input type="password" name="confirm" placeholder="再次输入新密码" required minlength="6" />
+      </label>
+      <button type="submit" class="primary-btn auth-submit">重 置 密 码</button>
     </form>
 
     <p id="authMessage" class="auth-message"></p>

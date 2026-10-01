@@ -11,6 +11,7 @@ import {
   findSpellingSimilarWords,
   findMeaningOverlapWords,
 } from './dictionary.js';
+import { createSpeakerButton } from './pronunciation.js';
 
 const FALLBACK_DISTRACTORS = ['未知', '放弃', '错误', '遗忘'];
 
@@ -156,6 +157,7 @@ export class VocabularyManager {
             <div class="vocab-row eliminated">
               <div class="vocab-row-main">
                 <span class="vocab-word">${escapeHTML(item.word)}</span>
+                <span class="speaker-slot" data-word="${escapeHTML(item.word)}"></span>
                 <span class="vocab-meaning">${escapeHTML(item.meaning || '')}</span>
               </div>
               <span class="vocab-date">消灭于 ${formatDate(item.eliminated_at)}</span>
@@ -170,7 +172,10 @@ export class VocabularyManager {
         return `
           <div class="vocab-card" data-id="${item.id}">
             <div class="vocab-card-top">
-              <span class="vocab-word">${escapeHTML(item.word)}</span>
+              <div class="vocab-card-word-row">
+                <span class="vocab-word">${escapeHTML(item.word)}</span>
+                <span class="speaker-slot" data-word="${escapeHTML(item.word)}"></span>
+              </div>
               <span class="vocab-badges">${statusLabel}${focusBadge}</span>
             </div>
             <p class="vocab-meaning">${escapeHTML(item.meaning || '暂无释义')}</p>
@@ -187,6 +192,11 @@ export class VocabularyManager {
       .join('');
 
     this.cardsEl.innerHTML = html;
+
+    // 为所有小喇叭占位挂上发音按钮
+    this.cardsEl.querySelectorAll('.speaker-slot').forEach((slot) => {
+      slot.appendChild(createSpeakerButton(slot.dataset.word || ''));
+    });
 
     // 删除操作
     this.cardsEl.querySelectorAll('[data-action="delete"]').forEach((btn) => {
@@ -299,7 +309,10 @@ export class VocabularyManager {
       this.quizBody.innerHTML = `
         <div class="quiz-question-card">
           <p class="quiz-type-label">题型一 · 选择（英 → 中）</p>
-          <h3 class="quiz-word">${escapeHTML(item.word)}</h3>
+          <div class="quiz-word-row">
+            <h3 class="quiz-word">${escapeHTML(item.word)}</h3>
+            <span class="speaker-slot" data-word="${escapeHTML(item.word)}"></span>
+          </div>
           <p class="quiz-prompt">选出对应的中文释义</p>
           <div class="quiz-choices">
             ${choices
@@ -313,6 +326,10 @@ export class VocabularyManager {
           <button type="button" class="primary-btn quiz-next hidden">下一题 →</button>
         </div>
       `;
+
+      this.quizBody.querySelectorAll('.speaker-slot').forEach((slot) => {
+        slot.appendChild(createSpeakerButton(slot.dataset.word || ''));
+      });
 
       this.quizBody.querySelectorAll('.quiz-choice').forEach((btn) => {
         btn.addEventListener('click', () =>
@@ -330,6 +347,7 @@ export class VocabularyManager {
             <button id="spellingSubmitBtn" type="button" class="primary-btn">提交</button>
           </div>
           <p class="quiz-feedback"></p>
+          <div class="quiz-answer-row hidden" id="quizAnswerRow"></div>
           <button type="button" class="primary-btn quiz-next hidden">下一题 →</button>
         </div>
       `;
@@ -431,8 +449,16 @@ nextBtn.focus();
         updated?.status === 'eliminated' ? '🎉 拼写正确！已消灭' : '✅ 拼写正确！';
       feedback.className = 'quiz-feedback correct';
     } else {
-      feedback.textContent = `❌ 拼写错误，正确答案：${item.word}`;
+      feedback.textContent = '❌ 拼写错误，正确答案：';
       feedback.className = 'quiz-feedback wrong';
+    }
+
+    // 展示正确答案 + 小喇叭发音
+    const answerRow = this.quizBody.querySelector('#quizAnswerRow');
+    if (answerRow) {
+      answerRow.classList.remove('hidden');
+      answerRow.innerHTML = `<span class="quiz-answer-word">${escapeHTML(item.word)}</span>`;
+      answerRow.appendChild(createSpeakerButton(item.word));
     }
 
     if (achieved) this.quiz.completed += 1;

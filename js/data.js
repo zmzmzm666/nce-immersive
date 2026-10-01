@@ -119,12 +119,15 @@ export class DataService {
 
   /** 初始化并返回当前会话用户（未登录时为 null） */
   async init() {
+    // 在 Supabase SDK 消费 URL 之前先检测是否为“找回密码”回跳
+    const recovery = this.detectRecoveryFlow();
+
     if (this.mode === 'local') {
       const session = readLocalJSON(LOCAL_KEYS.session, null);
       if (session) {
         this.user = { id: LOCAL_USER_ID, email: session.email, username: session.username };
       }
-      return { mode: this.mode, user: this.user };
+      return { mode: this.mode, user: this.user, recovery: false };
     }
 
     try {
@@ -145,7 +148,22 @@ export class DataService {
       console.error('Failed to restore Supabase session:', error);
       this.user = null;
     }
-    return { mode: this.mode, user: this.user };
+    return { mode: this.mode, user: this.user, recovery: recovery && Boolean(this.user) };
+  }
+
+  /**
+   * 检测当前 URL 是否来自“密码重置邮件”的回跳链接。
+   * - 隐式流（默认）：#access_token=...&type=recovery
+   * - 兜底：查询参数带 recovery=1（若邮件模板/流程变化）
+   */
+  detectRecoveryFlow() {
+    try {
+      const hash = window.location.hash || '';
+      const params = new URLSearchParams(window.location.search);
+      return /(^|&)type=recovery(&|$)/i.test(hash.replace(/^#/, '')) || params.get('recovery') === '1';
+    } catch {
+      return false;
+    }
   }
 
   /** 动态加载 Supabase SDK（仅在使用正式后端时引入，避免 CDN 阻塞本地模式） */
@@ -270,6 +288,30 @@ export class DataService {
     const client = await this.getSupabaseClient();
     await client.auth.signOut();
     this.user = null;
+  }
+
+  /** 发送密码重置邮件（Supabase Auth 邮箱验证找回密码） */
+  async resetPasswordForEmail(email) {
+    if (this.mode === 'local') {
+      throw new Error('本地体验模式不保存密码，无需找回。如需重新注册，可清除浏览器站点数据。');
+    }
+    const client = await this.getSupabaseClient();
+    const { error } = await client.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/`,
+    });
+    if (error) throw error;
+    return true;
+  }
+
+  /** 已通过重置邮件验证后，设置新密码 */
+  async updatePassword(password) {
+    if (this.mode === 'local') {
+      throw new Error('本地体验模式不支持重置密码。');
+    }
+    const client = await this.getSupabaseClient();
+    const { error } = await client.auth.updateUser({ password });
+    if (error) throw error;
+    return true;
   }
 
   async getSession() {

@@ -167,6 +167,21 @@ try {
   assert(authVisible, '认证界面可见');
   await shot(cdp, '01-auth.png');
 
+  // 1a) 忘记密码表单
+  await cdp.eval(`document.getElementById('forgotPasswordBtn')?.click()`);
+  await sleep(300);
+  const forgotVisible = await cdp.eval(
+    `!document.getElementById('forgotForm').classList.contains('hidden')`
+  );
+  assert(forgotVisible, '忘记密码表单可打开');
+  await shot(cdp, '01b-forgot-password.png');
+  await cdp.eval(`document.getElementById('backToLoginBtn')?.click()`);
+  await sleep(300);
+  const loginBack = await cdp.eval(
+    `!document.getElementById('loginForm').classList.contains('hidden')`
+  );
+  assert(loginBack, '忘记密码可返回登录');
+
   // 2) 进入本地演示模式
   await cdp.eval(`document.getElementById('demoModeBtn').click()`);
   await sleep(4000);
@@ -480,6 +495,11 @@ try {
   );
   await shot(cdp, '08-word-popup.png');
 
+  const popupSpeaker = await cdp.eval(
+    `Boolean(document.querySelector('#wordPopup .word-popup-head .speaker-btn'))`
+  );
+  assert(popupSpeaker, '查词弹窗包含小喇叭发音按钮');
+
   const addBtnExists = await waitForEval(cdp, `Boolean(document.getElementById('addVocabBtn'))`, 8000);
   assert(addBtnExists, '查词窗包含“加入生词本”按钮');
   if (addBtnExists) {
@@ -496,6 +516,11 @@ try {
   await sleep(800);
   const vocabCardCount = await cdp.eval(`document.querySelectorAll('.vocab-card').length`);
   assert(vocabCardCount >= 1, `生词本卡片显示（${vocabCardCount} 张）`);
+  const speakerCount = await cdp.eval(`document.querySelectorAll('#vocabCards .speaker-btn').length`);
+  assert(
+    speakerCount >= vocabCardCount,
+    `生词本卡片均带小喇叭发音按钮（${speakerCount}/${vocabCardCount}）`
+  );
   await cdp.eval(`document.getElementById('startQuizBtn').click()`);
   await sleep(800);
   const quizVisible = await cdp.eval(`!document.getElementById('quizView').classList.contains('hidden')`);
@@ -504,6 +529,8 @@ try {
   const hasChoice = await cdp.eval(`Boolean(document.querySelector('.quiz-choice'))`);
   const hasSpelling = await cdp.eval(`Boolean(document.querySelector('#spellingInput'))`);
   if (hasChoice) {
+    const quizSpeaker = await cdp.eval(`Boolean(document.querySelector('#quizBody .speaker-btn'))`);
+    assert(quizSpeaker, '测验选择题包含小喇叭发音按钮');
     await cdp.eval(`document.querySelector('.quiz-choice[data-correct="true"]').click()`);
   } else if (hasSpelling) {
     const meaning = await cdp.eval(`document.querySelector('.quiz-meaning')?.textContent || ''`);

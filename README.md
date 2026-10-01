@@ -4,7 +4,8 @@
 
 ## ✨ 功能总览
 
-- 🔐 **用户认证**：邮箱 + 密码注册/登录（Supabase Auth），数据按用户隔离（RLS）
+- 🔐 **用户认证**：邮箱 + 密码注册/登录（Supabase Auth），数据按用户隔离（RLS）；支持**忘记密码**邮箱验证重置
+- 🔊 **单词发音**：查词悬浮窗、生词本卡片、测验题中均有小喇叭，一键播放单词读音（有道词典语音，浏览器 TTS 兜底）
 - 🎧 **课文点读**：继承原项目的单句点读、双语切换、倍速、循环、深浅主题
 - 🔍 **查词模式**：开启后点击课文中任意英文单词，弹出悬浮查词窗（词性、中文释义、固定搭配），一键加入生词本
 - 📚 **内置离线词典**：`data/dictionary.json` 覆盖 NCE 四册课文全部单词（7216 词条），无网络也能查词；配置 AI 后优先使用 AI 释义
@@ -114,8 +115,9 @@ API Key：opencode.ai 后台生成的 OPENCODE_API_KEY
 ├── js/
 │   ├── main.js                 # 入口
 │   ├── app.js                  # 应用主控（视图切换 / 查词悬浮窗 / Toast）
-│   ├── auth.js                 # 登录注册
+│   ├── auth.js                 # 登录注册 + 找回密码（邮箱验证重置）
 │   ├── data.js                 # 数据服务（Supabase + 本地演示模式）
+│   ├── pronunciation.js        # 单词发音（小喇叭：有道语音 + TTS 兜底）
 │   ├── supabase-config.js      # Supabase URL / anon key 配置
 │   ├── ai.js                   # AI 调用（批改 / 查词 / 设置存储）
 │   ├── dictionary.js           # 查词服务（AI + 在线词典兜底）
@@ -131,7 +133,7 @@ API Key：opencode.ai 后台生成的 OPENCODE_API_KEY
 ## ☁️ 部署
 
 完整的分步部署清单（GitHub 私有仓库 → Supabase → Vercel / Netlify → 上线验证）见
-**[DEPLOYMENT.md](DEPLOYMENT.md)**。当前版本：**v0.1.2**。
+**[DEPLOYMENT.md](DEPLOYMENT.md)**。当前版本：**v0.1.3**（新增单词发音小喇叭、找回密码邮箱验证、视觉层级优化）。
 
 ## 🔒 安全说明
 

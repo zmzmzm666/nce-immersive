@@ -1,4 +1,7 @@
-# 🚀 NCE 沉浸学习 · v0.1.2 部署清单
+# 🚀 NCE 沉浸学习 · v0.1.3 部署清单
+
+v0.1.3 新增：单词发音小喇叭（查词/生词本/测验）、忘记密码邮箱验证重置、UI 层级与舒适度优化。
+> 找回密码依赖 Supabase Auth 默认的 "Reset Password" 邮件模板，无需额外配置；若收不到邮件，检查 Supabase Dashboard → Authentication → Emails 以及发送频率限制（默认 2 次/小时）。
 
 本项目是纯静态站点 + 两个 Serverless 转发函数，全部使用免费额度即可运行：
 
