@@ -2,3 +2,6 @@
 api
 netlify
 .github
+.git
+scripts
+supabase
