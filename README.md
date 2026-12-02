@@ -133,7 +133,7 @@ API Key：opencode.ai 后台生成的 OPENCODE_API_KEY
 ## ☁️ 部署
 
 完整的分步部署清单（GitHub 私有仓库 → Supabase → Vercel / Netlify → 上线验证）见
-**[DEPLOYMENT.md](DEPLOYMENT.md)**。当前版本：**v0.1.3**（新增单词发音小喇叭、找回密码邮箱验证、视觉层级优化）。
+**[DEPLOYMENT.md](DEPLOYMENT.md)**。当前版本：**v0.1.4**（新增拼写生词原句填空、中文译文点击显示、AI 批改上下文提取）。
 
 ## 🔒 安全说明
 

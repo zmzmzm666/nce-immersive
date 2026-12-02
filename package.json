@@ -1,6 +1,6 @@
 {
   "name": "nce-immersive",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "NCE 沉浸式英语学习工具：课文点读、查词、生词本、回译练习与 AI 批改",
