@@ -388,13 +388,13 @@ export function extractJSON(text) {
 
 /**
  * 从 AI 批改文本中提取拼写错误（优先解析末尾 JSON，失败回退正则）
- * @returns {Array<{wrong: string, correct: string}>}
+ * @returns {Array<{wrong: string, correct: string, sentence: string, translation: string}>}
  */
 export function extractSpellingErrors(text) {
   if (!text) return [];
   const errors = [];
 
-  const push = (wrong, correct) => {
+  const push = (wrong, correct, sentence = '', translation = '') => {
     const w = String(wrong || '').trim().toLowerCase();
     const c = String(correct || '').trim().toLowerCase();
     if (
@@ -402,17 +402,29 @@ export function extractSpellingErrors(text) {
       c &&
       w !== c &&
       /^[a-z''-]+$/.test(w) &&
-      /^[a-z''-]+$/.test(c) &&
-      !errors.some((entry) => entry.correct === c)
+      /^[a-z''-]+$/.test(c)
     ) {
-      errors.push({ wrong: w, correct: c });
+      const existing = errors.find((entry) => entry.correct === c);
+      if (existing) {
+        if (!existing.sentence && sentence) existing.sentence = String(sentence).trim();
+        if (!existing.translation && translation) {
+          existing.translation = String(translation).trim();
+        }
+        return;
+      }
+      errors.push({
+        wrong: w,
+        correct: c,
+        sentence: String(sentence || '').trim(),
+        translation: String(translation || '').trim(),
+      });
     }
   };
 
   const json = extractJSON(text);
   if (Array.isArray(json?.spelling_errors)) {
     for (const entry of json.spelling_errors) {
-      push(entry?.wrong, entry?.correct);
+      push(entry?.wrong, entry?.correct, entry?.sentence, entry?.translation);
     }
   }
 
@@ -461,7 +473,8 @@ export const CORRECTION_SPELLING_EXTRACT_REQUIREMENT = `
 补充要求（拼写错误提取）：
 - 如果某个错误属于拼写错误，请在对应句子块中额外输出一行：拼写错误：错误单词 → 正确单词
 - 在全部批改内容结束后，单独输出一个 JSON 代码块（不要放在批改块内）：
-  {"spelling_errors":[{"wrong":"错误单词","correct":"正确单词"}]}
+  {"spelling_errors":[{"wrong":"错误单词","correct":"正确单词","sentence":"包含该错误拼写的完整用户原句","translation":"该原句对应的中文原文"}]}
+- sentence 必须逐字引用用户原句，不要改写；translation 必须使用第 1 段提供的中文原文，不要自行翻译。
 - 没有拼写错误时输出 {"spelling_errors":[]}；JSON 只用于提取，不需要额外解释。`;
 
 export async function generateCorrection({ chinese, userEnglish, standardEnglish, indices }) {

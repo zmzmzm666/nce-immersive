@@ -61,12 +61,20 @@ create table if not exists public.vocabulary (
   consecutive_correct int not null default 0,
   last_reviewed_at timestamptz,
   eliminated_at timestamptz,
-  focus text not null default 'all' check (focus in ('all', 'spelling'))
+  focus text not null default 'all' check (focus in ('all', 'spelling')),
+  context_sentence text not null default '',
+  context_translation text not null default ''
 );
 
 -- 兼容已建库：幂等追加 focus 列（v0.1.1 新增）
 alter table public.vocabulary add column if not exists focus text not null default 'all'
   check (focus in ('all', 'spelling'));
+
+-- v0.1.4：AI 批错提取的拼写生词保留原句和中文译文，用于测验中原句填空
+alter table public.vocabulary
+  add column if not exists context_sentence text not null default '';
+alter table public.vocabulary
+  add column if not exists context_translation text not null default '';
 
 create index if not exists vocabulary_user_idx on public.vocabulary (user_id, status);
 -- v0.1.2：清理历史重复生词，并增加数据库唯一约束，防止生词本重复

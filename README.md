@@ -37,7 +37,7 @@ npx serve .
 ### 2. 配置 Supabase（正式使用，多端同步）
 
 1. 在 [supabase.com](https://supabase.com) 创建免费项目；
-2. 打开 **SQL Editor**，执行 [supabase/schema.sql](supabase/schema.sql)（创建 `profiles`、`vocabulary`、`translation_exercises`、`ai_summaries` 四张表并启用 RLS；**已执行过旧版的用户重新执行一次即可**，v0.1.2 会幂等追加 `vocabulary.focus` 列、清理历史重复生词并创建唯一约束，不影响已有数据）；
+2. 打开 **SQL Editor**，执行 [supabase/schema.sql](supabase/schema.sql)（创建 `profiles`、`vocabulary`、`translation_exercises`、`ai_summaries` 四张表并启用 RLS；**已执行过旧版的用户重新执行一次即可**，v0.1.4 会幂等追加 `vocabulary.focus`、`context_sentence`、`context_translation` 列，清理历史重复生词并创建唯一约束，不影响已有数据）；
 3. 打开 **Project Settings → API**，复制 `Project URL` 与 `anon public key`；
 4. 编辑 [js/supabase-config.js](js/supabase-config.js)：
 

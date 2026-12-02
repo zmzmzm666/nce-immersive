@@ -79,6 +79,24 @@ function nowISO() {
 }
 
 /**
+ * 把底层网络错误翻译成可读提示。
+ * Supabase 免费项目长期不活跃会被暂停，暂停后 API 域名不再解析，
+ * 浏览器只报 “Failed to fetch”，用户无从排查 —— 这里转成可操作的中文提示。
+ */
+function friendlyAuthError(error) {
+  const message = String(error?.message || error || '');
+  if (
+    /failed to fetch|fetch failed|load failed|networkerror|network error|timed?\s?out/i.test(message)
+  ) {
+    return new Error(
+      '无法连接 Supabase 服务器：项目可能已被暂停（免费版长期不活跃会暂停），' +
+        '请到 supabase.com/dashboard 检查项目状态并恢复；也可能是当前网络不通，请稍后重试。'
+    );
+  }
+  return error;
+}
+
+/**
  * 历史数据中可能已经存在重复生词（旧版本 Supabase 未做唯一约束）。
  * 展示层按“小写单词”去重，优先保留有释义、且状态更靠前的记录，避免用户看到重复卡片。
  */
@@ -380,15 +398,28 @@ export class DataService {
   async addVocabulary(entry) {
     const word = String(entry.word || '').trim();
     const meaning = String(entry.meaning || '').trim();
+    const contextSentence = String(entry.context_sentence || '').trim();
+    const contextTranslation = String(entry.context_translation || '').trim();
     if (!word) throw new Error('单词不能为空。');
 
     if (this.mode === 'local') {
       const rows = readLocalJSON(LOCAL_KEYS.vocabulary, []);
-      const exists = rows.some(
+      const index = rows.findIndex(
         (row) => String(row.word).toLowerCase() === word.toLowerCase()
       );
-      if (exists) {
-        throw new Error('该单词已在生词本中。');
+      if (index !== -1) {
+        if (entry.focus !== 'spelling') throw new Error('该单词已在生词本中。');
+        const current = rows[index];
+        const updated = {
+          ...current,
+          meaning: current.meaning || meaning,
+          focus: 'spelling',
+          context_sentence: contextSentence || current.context_sentence || '',
+          context_translation: contextTranslation || current.context_translation || '',
+        };
+        rows[index] = updated;
+        writeLocalJSON(LOCAL_KEYS.vocabulary, rows);
+        return updated;
       }
       const row = {
         id: crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random()}`,
@@ -402,6 +433,8 @@ export class DataService {
         last_reviewed_at: null,
         eliminated_at: null,
         focus: entry.focus || 'all',
+        context_sentence: contextSentence,
+        context_translation: contextTranslation,
       };
       rows.unshift(row);
       writeLocalJSON(LOCAL_KEYS.vocabulary, rows);
@@ -409,17 +442,32 @@ export class DataService {
     }
 
     const client = await this.getSupabaseClient();
-const userId = this.user?.id;
-      if (!userId) throw new Error('请先登录。');
+    const userId = this.user?.id;
+    if (!userId) throw new Error('请先登录。');
     // 先做应用层防重，避免并发/历史重复继续新增；数据库唯一索引兜底
     const { data: existing, error: queryError } = await client
       .from('vocabulary')
-      .select('id')
+      .select('*')
       .eq('user_id', userId)
       .ilike('word', word);
     if (queryError) throw queryError;
     if (existing && existing.length) {
-      throw new Error('该单词已在生词本中。');
+      if (entry.focus !== 'spelling') throw new Error('该单词已在生词本中。');
+      const current = existing[0];
+      const patch = {
+        meaning: current.meaning || meaning,
+        focus: 'spelling',
+        context_sentence: contextSentence || current.context_sentence || '',
+        context_translation: contextTranslation || current.context_translation || '',
+      };
+      const { data: updated, error: updateError } = await client
+        .from('vocabulary')
+        .update(patch)
+        .eq('id', current.id)
+        .select()
+        .single();
+      if (updateError) throw updateError;
+      return updated;
     }
 
     const { data, error } = await client
@@ -429,6 +477,8 @@ const userId = this.user?.id;
         meaning,
         source_lesson: entry.source_lesson || '',
         focus: entry.focus || 'all',
+        context_sentence: contextSentence,
+        context_translation: contextTranslation,
       })
       .select()
       .single();

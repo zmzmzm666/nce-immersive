@@ -32,6 +32,38 @@ function escapeHTML(text) {
     .replace(/'/g, '&#39;');
 }
 
+/** 把句子里 AI 指出的错误拼写替换成填空占位符。 */
+function blankWordInSentence(sentence, ...candidates) {
+  const text = String(sentence || '').trim();
+  if (!text) return '';
+  for (const candidate of candidates) {
+    const value = String(candidate || '').trim();
+    if (!value) continue;
+    const index = text.toLowerCase().indexOf(value.toLowerCase());
+    if (index !== -1) {
+      return `${text.slice(0, index)}______${text.slice(index + value.length)}`;
+    }
+  }
+  return text;
+}
+
+/** AI 没返回上下文时，从这条回译练习里用错误单词反查原句和中文译文。 */
+function buildSpellingContext(exercise, error) {
+  const list = Array.isArray(exercise?.user_translations) ? exercise.user_translations : [];
+  const wrong = String(error?.wrong || '').toLowerCase();
+  const correct = String(error?.correct || '').toLowerCase();
+  const matched = list.find((sentence) => {
+    const text = String(sentence?.userEnglish || '').toLowerCase();
+    return (wrong && text.includes(wrong)) || (correct && text.includes(correct));
+  });
+  const sourceSentence = String(error?.sentence || matched?.userEnglish || '').trim();
+  const translation = String(error?.translation || matched?.chinese || '').trim();
+  return {
+    sentence: blankWordInSentence(sourceSentence, error?.wrong, error?.correct),
+    translation,
+  };
+}
+
 export class TranslationManager {
   /**
    * @param {Object} deps
@@ -583,11 +615,14 @@ export class TranslationManager {
               skipped += 1;
               continue;
             }
+          const context = buildSpellingContext(item, error);
           await dataService.addVocabulary({
             word: error.correct,
             meaning,
             source_lesson: item.lesson_id || '',
             focus: 'spelling',
+            context_sentence: context.sentence,
+            context_translation: context.translation,
           });
           added += 1;
         } catch (err) {

@@ -15,6 +15,20 @@ import { createSpeakerButton } from './pronunciation.js';
 
 const FALLBACK_DISTRACTORS = ['未知', '放弃', '错误', '遗忘'];
 
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function renderContextSentence(sentence, word) {
+  let text = String(sentence || '').trim();
+  if (!text) return '';
+  if (!/_{3,}/.test(text) && word) {
+    const pattern = new RegExp(`\\b${escapeRegExp(word)}\\b`, 'i');
+    if (pattern.test(text)) text = text.replace(pattern, '______');
+  }
+  return escapeHTML(text).replace(/_{3,}/g, '<span class="quiz-context-blank">______</span>');
+}
+
 function shuffle(array) {
   const arr = [...array];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -337,11 +351,23 @@ export class VocabularyManager {
         );
       });
     } else {
+      const contextSentence = renderContextSentence(item.context_sentence, item.word);
+      const hasContext = Boolean(contextSentence);
+      const contextTranslation = String(item.context_translation || '').trim();
       this.quizBody.innerHTML = `
         <div class="quiz-question-card">
           <p class="quiz-type-label">题型二 · 拼写（中 → 英）</p>
-          <p class="quiz-prompt">根据中文释义拼写英文单词</p>
-          <p class="quiz-meaning">${escapeHTML(item.meaning || '（无释义）')}</p>
+          <p class="quiz-prompt">${hasContext ? '根据原句填空和中文提示拼写英文单词' : '根据中文释义拼写英文单词'}</p>
+          ${hasContext ? `
+            <div class="quiz-context">
+              <p class="quiz-context-label">原句填空</p>
+              <p class="quiz-context-sentence">${contextSentence}</p>
+              ${contextTranslation ? `
+                <p class="quiz-context-translation" tabindex="0" role="button" aria-label="点击显示中文译文">${escapeHTML(contextTranslation)}</p>
+                <p class="quiz-context-hint">点击中文译文可查看提示</p>
+              ` : `<p class="quiz-meaning">${escapeHTML(item.meaning || '（无释义）')}</p>`}
+            </div>
+          ` : `<p class="quiz-meaning">${escapeHTML(item.meaning || '（无释义）')}</p>`}
           <div class="quiz-spelling">
             <input id="spellingInput" class="quiz-input" type="text" placeholder="输入英文拼写..." autocomplete="off" spellcheck="false" />
             <button id="spellingSubmitBtn" type="button" class="primary-btn">提交</button>
@@ -351,6 +377,18 @@ export class VocabularyManager {
           <button type="button" class="primary-btn quiz-next hidden">下一题 →</button>
         </div>
       `;
+
+      const contextTranslationEl = this.quizBody.querySelector('.quiz-context-translation');
+      if (contextTranslationEl) {
+        const toggleTranslation = () => contextTranslationEl.classList.toggle('revealed');
+        contextTranslationEl.addEventListener('click', toggleTranslation);
+        contextTranslationEl.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            toggleTranslation();
+          }
+        });
+      }
 
       const input = this.quizBody.querySelector('#spellingInput');
       const submitBtn = this.quizBody.querySelector('#spellingSubmitBtn');

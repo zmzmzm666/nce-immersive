@@ -48,7 +48,7 @@ git push --tags
    - 等待 1-2 分钟创建完成；
 3. 进入项目后，左侧 **SQL Editor → New query**，把仓库里的 [supabase/schema.sql](supabase/schema.sql) 全部内容粘贴进去，点 **Run**；
 
-> 如果之前已经执行过旧版 schema，重新执行一次即可：v0.1.2 的语句是可重复执行的，会新增 `vocabulary.focus` 列、清理历史重复生词，并创建数据库唯一约束，不影响已有数据。
+> 如果之前已经执行过旧版 schema，重新执行一次即可：v0.1.4 的语句是可重复执行的，会新增 `vocabulary.focus`、`context_sentence`、`context_translation` 列，清理历史重复生词，并创建数据库唯一约束，不影响已有数据。
 4. 左侧 **Project Settings → API**（或 Dashboard 首页的 Connect 弹窗），复制：
    - **Project URL**（形如 `https://xxxx.supabase.co`）
    - **anon public key**（形如 `eyJhbGciOi...`）
