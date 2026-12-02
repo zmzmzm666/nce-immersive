@@ -466,7 +466,20 @@ export class DataService {
         .eq('id', current.id)
         .select()
         .single();
-      if (updateError) throw updateError;
+      if (updateError) {
+        // 数据库还没执行最新 schema 时优雅降级：至少保留拼写生词身份
+        if (updateError.code === 'PGRST204' || /context_/.test(updateError.message || '')) {
+          const { data: fallbackUpdated, error: fallbackUpdateError } = await client
+            .from('vocabulary')
+            .update({ meaning: current.meaning || meaning, focus: 'spelling' })
+            .eq('id', current.id)
+            .select()
+            .single();
+          if (fallbackUpdateError) throw fallbackUpdateError;
+          return fallbackUpdated;
+        }
+        throw updateError;
+      }
       return updated;
     }
 
@@ -485,6 +498,26 @@ export class DataService {
     if (error) {
       if (error.code === '23505') {
         throw new Error('该单词已在生词本中。');
+      }
+      // 数据库还没执行最新 schema 时优雅降级：先保证生词能正常入库
+      if (error.code === 'PGRST204' || /context_/.test(error.message || '')) {
+        const { data: fallback, error: fallbackError } = await client
+          .from('vocabulary')
+          .insert({
+            word,
+            meaning,
+            source_lesson: entry.source_lesson || '',
+            focus: entry.focus || 'all',
+          })
+          .select()
+          .single();
+        if (fallbackError) {
+          if (fallbackError.code === '23505') {
+            throw new Error('该单词已在生词本中。');
+          }
+          throw fallbackError;
+        }
+        return fallback;
       }
       throw error;
     }
