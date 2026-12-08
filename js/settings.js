@@ -1,6 +1,6 @@
 /**
  * 设置面板
- * AI Key / Base URL / 模型 / 记忆曲线参数 / 数据导入导出
+ * AI Key / Base URL / 模型 / 记忆曲线参数 / 数据导入导出 / AI 周报
  *
  * @module settings
  */
@@ -30,6 +30,9 @@ export class SettingsManager {
     this.testAiBtn = document.getElementById('testAiBtn');
     this.fetchModelsBtn = document.getElementById('fetchModelsBtn');
     this.testResult = document.getElementById('aiTestResult');
+    this.aiReportStart = document.getElementById('aiReportStartDate');
+    this.aiReportEnd = document.getElementById('aiReportEndDate');
+    this.exportAiReportBtn = document.getElementById('exportAiReportBtn');
   }
 
   init() {
@@ -46,6 +49,25 @@ export class SettingsManager {
     this.importFile.addEventListener('change', () => this.importData(this.importFile.files[0]));
     this.testAiBtn.addEventListener('click', () => this.runConnectionTest());
     this.fetchModelsBtn.addEventListener('click', () => this.runFetchModels());
+    this.exportAiReportBtn?.addEventListener('click', () => this.exportAiReport());
+    this.fillDefaultAiReportDates();
+  }
+
+  /** 本地日期 YYYY-MM-DD */
+  localDateKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  fillDefaultAiReportDates() {
+    if (!this.aiReportStart || !this.aiReportEnd) return;
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - 6);
+    this.aiReportEnd.value = this.localDateKey(end);
+    this.aiReportStart.value = this.localDateKey(start);
   }
 
   /** 用当前表单值静默保存，返回设置对象 */
@@ -71,6 +93,7 @@ export class SettingsManager {
     this.inputs.model.value = settings.model || '';
     this.inputs.threshold.value = settings.consecutiveCorrectThreshold || 3;
     this.inputs.interval.value = settings.reviewIntervalHours || 24;
+    this.fillDefaultAiReportDates();
   }
 
   save() {
@@ -134,6 +157,36 @@ export class SettingsManager {
       this.toast('✅ 数据已导出');
     } catch (error) {
       this.toast(error.message || '导出失败', 'error');
+    }
+  }
+
+  downloadText(filename, text, mime) {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async exportAiReport() {
+    try {
+      const startDate = this.aiReportStart?.value;
+      const endDate = this.aiReportEnd?.value;
+      const { markdown, json, filenameBase } = await dataService.exportAiReport({
+        startDate,
+        endDate,
+      });
+      this.downloadText(`${filenameBase}.md`, markdown, 'text/markdown;charset=utf-8');
+      this.downloadText(
+        `${filenameBase}.json`,
+        JSON.stringify(json, null, 2),
+        'application/json'
+      );
+      this.toast('✅ 已导出给 AI 的周报（Markdown + JSON）');
+    } catch (error) {
+      this.toast(error.message || '周报导出失败', 'error');
     }
   }
 

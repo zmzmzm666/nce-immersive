@@ -10,6 +10,7 @@ import { AuthManager } from './auth.js';
 import { VocabularyManager } from './vocabulary.js';
 import { TranslationManager } from './translation.js';
 import { SettingsManager } from './settings.js';
+import { DailyDrillManager } from './dailyDrill.js';
 import { ReadingSystem } from './ReadingSystem.js';
 import { lookupWord } from './dictionary.js';
 import { createSpeakerButton } from './pronunciation.js';
@@ -21,6 +22,7 @@ const VIEW_IDS = [
   'translationsView',
   'translationDetailView',
   'settingsView',
+  'dailyDrillView',
 ];
 
 export class App {
@@ -61,6 +63,15 @@ export class App {
     this.settingsManager = new SettingsManager({
       toast: (message, type) => this.toast(message, type),
     });
+    this.dailyDrillManager = new DailyDrillManager({
+      toast: (message, type) => this.toast(message, type),
+      switchView: (view) => this.switchView(view),
+      onStartBackTranslate: () => document.getElementById('backTranslateBtn')?.click(),
+      onOpenVocabQuiz: () => {
+        this.switchView('vocab');
+        queueMicrotask(() => document.getElementById('startQuizBtn')?.click());
+      },
+    });
 
     this.authManager = new AuthManager({
       onAuthenticated: (user, mode) => this.enterApp(user, mode),
@@ -72,6 +83,7 @@ export class App {
     this.vocabManager.init();
     this.translationManager.init();
     this.settingsManager.init();
+    this.dailyDrillManager.init();
     this.bindHeaderEvents();
     this.bindWordPopupEvents();
     this.bindBackTranslateSave();
@@ -141,6 +153,9 @@ export class App {
     document.getElementById('settingsNavBtn').addEventListener('click', () => {
       this.switchView('settings');
     });
+    document.getElementById('dailyDrillNavBtn')?.addEventListener('click', () => {
+      this.dailyDrillManager.openDrill();
+    });
 
     this.userMenuBtn.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -171,7 +186,11 @@ export class App {
     if (view === 'vocab') this.vocabManager.refresh();
     if (view === 'translations') this.translationManager.refresh();
     if (view === 'settings') this.settingsManager.load();
-    if (view === 'player') this.updateLessonToolbar();
+    if (view === 'player') {
+      this.updateLessonToolbar();
+      this.dailyDrillManager?.renderChecklist();
+    }
+    if (view === 'dailyDrill') this.dailyDrillManager?.renderChecklist();
   }
 
   updateLessonToolbar() {
@@ -193,6 +212,7 @@ export class App {
       const sentences = rs.getBackTranslationSentences();
       const saved = await this.translationManager.saveExercise(meta, sentences);
       if (saved) {
+        this.dailyDrillManager?.markStep('translate', true);
         rs.exitBackTranslation();
       }
     });
@@ -479,3 +499,9 @@ function escapeHTML(text) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+/**
+ * 新概念英语播放器 - 应用入口
+ * 轻量级入口文件，负责初始化核心模块
+ * 
+ * @module main
+ */

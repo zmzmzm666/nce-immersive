@@ -109,6 +109,7 @@
       <p class="subtitle">New Concept English · Immersive Learning</p>
     </div>
     <div class="header-actions">
+      <button id="dailyDrillNavBtn" class="header-nav-btn" type="button">🎯 今日补漏</button>
       <button id="vocabNavBtn" class="header-nav-btn" type="button">📖 生词本</button>
       <button id="translationsNavBtn" class="header-nav-btn" type="button">📝 我的回译练习</button>
       <button id="settingsNavBtn" class="header-nav-btn" type="button">⚙️ 设置</button>
@@ -148,6 +149,18 @@
     </aside>
 
     <div class="player-column">
+    <!-- 今日学习清单 -->
+    <div id="dailyPlanPanel" class="daily-plan-panel">
+      <div class="daily-plan-head">
+        <div>
+          <strong>📅 今日学习</strong>
+          <span class="daily-plan-sub">建议顺序：阅读 → 补漏 → 回译 → 生词</span>
+        </div>
+        <button id="dailyPlanToggle" class="nav-btn small" type="button" aria-expanded="true">收起</button>
+      </div>
+      <ul id="dailyPlanList" class="daily-plan-list"></ul>
+    </div>
+
       <main class="player-section">
         <div class="book-info">
           <img id="bookCover" src="" alt="课本封面" class="book-cover" />
@@ -308,6 +321,17 @@
   </section>
 
   <!-- ============ 设置视图 ============ -->
+
+  <!-- ============ 今日补漏视图 ============ -->
+  <section id="dailyDrillView" class="module-view hidden">
+    <div class="module-header">
+      <button id="dailyDrillBackBtn" class="nav-btn" type="button">← 返回</button>
+      <h2>🎯 今日补漏</h2>
+      <span id="dailyDrillProgress" class="quiz-progress">0/0</span>
+    </div>
+    <div id="dailyDrillBody" class="quiz-body"></div>
+  </section>
+
   <section id="settingsView" class="module-view hidden">
     <div class="module-header">
       <h2>⚙️ 设置</h2>
@@ -371,7 +395,23 @@
         <button id="importDataBtn" class="nav-btn" type="button">⬆️ 导入数据</button>
         <input id="importFileInput" type="file" accept="application/json,.json" hidden />
       </div>
-      <p class="settings-note">导出的 JSON 包含生词本、回译练习与 AI 批改记录；导入会覆盖当前账号数据。</p>
+      <p class="settings-note">「导出所有数据」= 完整备份/迁移（生词本、回译、AI 批改）；导入会覆盖当前账号数据。</p>
+
+      <h3>📤 导出给 AI 的周报</h3>
+      <p class="settings-note">按日期范围汇总学习情况，生成 Markdown（主）+ JSON，发给英语教官批改用，不是迁移备份。</p>
+      <div class="ai-report-range">
+        <label class="settings-field">
+          <span>起始日期</span>
+          <input id="aiReportStartDate" type="date" />
+        </label>
+        <label class="settings-field">
+          <span>结束日期</span>
+          <input id="aiReportEndDate" type="date" />
+        </label>
+      </div>
+      <div class="settings-actions">
+        <button id="exportAiReportBtn" class="primary-btn" type="button">📋 导出给 AI 的周报</button>
+      </div>
 
       <div class="settings-actions">
         <button id="saveSettingsBtn" class="primary-btn" type="button">保存设置</button>

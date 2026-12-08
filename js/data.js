@@ -128,6 +128,182 @@ async function fillMissingVocabularyMeanings(rows) {
   );
 }
 
+function toLocalDateKey(isoOrDate) {
+  if (!isoOrDate) return null;
+  const date = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(date.getTime())) {
+    const raw = String(isoOrDate);
+    const m = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : null;
+  }
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function eachLocalDate(start, end) {
+  const out = [];
+  const cur = new Date(`${start}T12:00:00`);
+  const last = new Date(`${end}T12:00:00`);
+  while (cur <= last) {
+    out.push(toLocalDateKey(cur));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return out;
+}
+
+function aggregateFeedbackErrors(translations) {
+  const counts = new Map();
+  const samples = new Map();
+
+  const bump = (type, sample) => {
+    const key = String(type || '未标注').trim() || '未标注';
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (!samples.has(key) && sample) samples.set(key, sample);
+  };
+
+  for (const row of translations || []) {
+    const text = row?.ai_feedback?.result;
+    if (!text) continue;
+    const blocks = String(text)
+      .split(/\n?\s*---\s*\n?/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    for (const block of blocks) {
+      if (block.includes('完全正确') && !/错误类型/.test(block)) continue;
+      const typeMatch = block.match(/错误类型\s*[:：]\s*([^\n]+)/);
+      const userMatch = block.match(/用户译文\s*[:：]\s*([^\n]+)/);
+      if (typeMatch) {
+        const rawTypes = typeMatch[1].split(/[、,/，;；|]/).map((s) => s.trim()).filter(Boolean);
+        for (const t of rawTypes) bump(t, userMatch?.[1]?.trim() || row.lesson_title || row.lesson_id);
+      } else if (/错误|拼写|语法|时态|冠词|介词/.test(block)) {
+        bump('其它/未结构化', userMatch?.[1]?.trim() || block.slice(0, 80));
+      }
+    }
+    // 部分版本可能把 spellingErrors 挂在 ai_feedback 上
+    if (Array.isArray(row?.ai_feedback?.spellingErrors)) {
+      for (const err of row.ai_feedback.spellingErrors) {
+        bump('拼写', `${err.wrong || '?'} → ${err.correct || '?'}`);
+      }
+    }
+  }
+
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([type, count]) => ({
+      type,
+      count,
+      sample: samples.get(type) || '',
+    }));
+}
+
+function mdEscape(text) {
+  return String(text ?? '').replace(/\r\n/g, '\n');
+}
+
+function buildAiReportMarkdown(json) {
+  const { dateRange, exportedAt, user, overview, translations, vocabularyFocus, vocabularyAdded, summaries, errorSummary } =
+    json;
+  const lines = [];
+  lines.push('# NCE 学习周报（供英语教官）');
+  lines.push('');
+  lines.push('> 供英语教官批改用，非迁移备份。');
+  lines.push('');
+  lines.push('## 1. 元信息');
+  lines.push(`- 导出时间：${exportedAt}`);
+  lines.push(`- 日期范围：${dateRange.start} ~ ${dateRange.end}（本地日，闭区间）`);
+  lines.push(
+    `- 用户：${user ? `${user.username || ''} <${user.email || user.id || ''}>` : '未知/未登录标识'}`
+  );
+  lines.push('- 站点备注：NCEWeb 沉浸学习 · AI 周报');
+  lines.push('');
+  lines.push('## 2. 完成概况');
+  lines.push(`- 回译完成：${overview.translationCount} 篇/次`);
+  if (overview.lessons?.length) {
+    lines.push('- 课文列表：');
+    for (const lesson of overview.lessons) {
+      lines.push(
+        `  - ${lesson.lesson_id || '?'} ${lesson.lesson_title || ''} @ ${lesson.completed_at || ''} ${
+          lesson.has_ai_feedback ? '（已 AI 批改）' : '（未批改）'
+        }`
+      );
+    }
+  } else {
+    lines.push('- 课文列表：无');
+  }
+  lines.push(
+    `- 生词：范围内新增 ${overview.vocabularyAdded}；当前总量状态 learning=${overview.vocabularyStatusTotals.learning}, review=${overview.vocabularyStatusTotals.review}, eliminated=${overview.vocabularyStatusTotals.eliminated}`
+  );
+  lines.push(`- AI summaries：${overview.summaryCount} 条`);
+  lines.push(
+    `- 缺口日期（范围内无回译）：${
+      overview.gapDays?.length ? overview.gapDays.join(', ') : '无'
+    }`
+  );
+  lines.push('');
+  lines.push('## 3. 回译明细');
+  if (!translations?.length) {
+    lines.push('（本区间无回译记录）');
+  } else {
+    translations.forEach((row, idx) => {
+      lines.push(`### 3.${idx + 1} ${row.lesson_title || row.lesson_id || '未命名'} (${row.completed_at || ''})`);
+      const sentences = Array.isArray(row.user_translations) ? row.user_translations : [];
+      sentences.forEach((s, i) => {
+        lines.push(`- 句 ${i + 1}`);
+        lines.push(`  - 中文：${mdEscape(s.chinese || s.zh || '')}`);
+        lines.push(`  - 用户英文：${mdEscape(s.userEnglish || s.en || '')}`);
+        lines.push(`  - 参考英文：${mdEscape(s.standardEnglish || s.reference || '')}`);
+      });
+      if (row.ai_feedback?.result) {
+        lines.push('- AI 批改：');
+        lines.push('```');
+        lines.push(mdEscape(row.ai_feedback.result));
+        lines.push('```');
+      } else {
+        lines.push('- AI 批改：无');
+      }
+      lines.push('');
+    });
+  }
+  lines.push('## 4. 错误汇总（高频）');
+  if (!errorSummary?.length) {
+    lines.push('（无结构化错误标签；可能尚未 AI 批改）');
+  } else {
+    for (const item of errorSummary) {
+      lines.push(`- **${item.type}** × ${item.count}${item.sample ? ` —— 例：${item.sample}` : ''}`);
+    }
+  }
+  lines.push('');
+  lines.push('## 5. 生词（新增 / learning / spelling）');
+  const vocabLines = [];
+  const seen = new Set();
+  for (const row of [...(vocabularyAdded || []), ...(vocabularyFocus || [])]) {
+    const key = String(row.word || '').toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    vocabLines.push(
+      `- ${row.word} | ${row.meaning || ''} | status=${row.status || ''} focus=${row.focus || ''} | lesson=${row.source_lesson || ''} | added=${row.added_at || ''}`
+    );
+  }
+  lines.push(vocabLines.length ? vocabLines.join('\n') : '（无）');
+  lines.push('');
+  lines.push('## 6. AI Summaries');
+  if (!summaries?.length) {
+    lines.push('（无）');
+  } else {
+    summaries.forEach((row, i) => {
+      lines.push(`### summary ${i + 1} (${row.created_at || ''})`);
+      lines.push(mdEscape(row.summary || ''));
+      lines.push('');
+    });
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+
 export class DataService {
   constructor() {
     this.mode = isSupabaseConfigured() ? 'supabase' : 'local';
@@ -702,6 +878,101 @@ export class DataService {
   // =========================================================================
   // 数据导入 / 导出
   // =========================================================================
+
+  /**
+   * 按本地日期闭区间导出「给 AI / 英语教官」的周报。
+   * @param {{ startDate: string, endDate: string }} range - YYYY-MM-DD
+   * @returns {Promise<{ markdown: string, json: object, filenameBase: string }>}
+   */
+  async exportAiReport({ startDate, endDate }) {
+    const start = String(startDate || '').trim();
+    const end = String(endDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+      throw new Error('请选择有效的起始/结束日期。');
+    }
+    if (start > end) {
+      throw new Error('起始日期不能晚于结束日期。');
+    }
+
+    const [vocabulary, translations, summaries] = await Promise.all([
+      this.listVocabulary(),
+      this.listTranslations(),
+      this.listSummaries(),
+    ]);
+
+    const inRange = (iso) => {
+      const day = toLocalDateKey(iso);
+      return day && day >= start && day <= end;
+    };
+
+    const translationsInRange = (translations || [])
+      .filter((row) => inRange(row.completed_at || row.created_at))
+      .sort((a, b) => String(a.completed_at || '').localeCompare(String(b.completed_at || '')));
+
+    const vocabAddedInRange = (vocabulary || []).filter((row) =>
+      inRange(row.added_at || row.created_at)
+    );
+
+    const vocabFocus = (vocabulary || []).filter(
+      (row) =>
+        row.status === 'learning' ||
+        row.focus === 'spelling' ||
+        inRange(row.added_at || row.created_at) ||
+        inRange(row.last_reviewed_at) ||
+        inRange(row.eliminated_at)
+    );
+
+    const summariesInRange = (summaries || []).filter((row) =>
+      inRange(row.created_at)
+    );
+
+    const statusCounts = { learning: 0, review: 0, eliminated: 0, other: 0 };
+    for (const row of vocabulary || []) {
+      const status = row.status || 'other';
+      if (statusCounts[status] != null) statusCounts[status] += 1;
+      else statusCounts.other += 1;
+    }
+
+    const errorAgg = aggregateFeedbackErrors(translationsInRange);
+    const activeDays = eachLocalDate(start, end);
+    const daysWithTranslation = new Set(
+      translationsInRange.map((row) => toLocalDateKey(row.completed_at || row.created_at))
+    );
+    const gapDays = activeDays.filter((day) => !daysWithTranslation.has(day));
+
+    const json = {
+      version: 1,
+      kind: 'nce-ai-weekly-report',
+      note: '供英语教官批改用，非迁移备份',
+      exportedAt: nowISO(),
+      dateRange: { start, end },
+      user: this.user
+        ? { id: this.user.id, email: this.user.email, username: this.user.username }
+        : null,
+      overview: {
+        translationCount: translationsInRange.length,
+        lessons: translationsInRange.map((row) => ({
+          lesson_id: row.lesson_id,
+          lesson_title: row.lesson_title || '',
+          completed_at: row.completed_at || null,
+          has_ai_feedback: Boolean(row.ai_feedback?.result),
+        })),
+        vocabularyAdded: vocabAddedInRange.length,
+        vocabularyStatusTotals: statusCounts,
+        summaryCount: summariesInRange.length,
+        gapDays,
+      },
+      translations: translationsInRange,
+      vocabularyFocus: vocabFocus,
+      vocabularyAdded: vocabAddedInRange,
+      summaries: summariesInRange,
+      errorSummary: errorAgg,
+    };
+
+    const markdown = buildAiReportMarkdown(json);
+    const filenameBase = `nce-ai-report-${start.replace(/-/g, '')}-${end.replace(/-/g, '')}`;
+    return { markdown, json, filenameBase };
+  }
 
   async exportAllData() {
     const [vocabulary, translations, summaries] = await Promise.all([

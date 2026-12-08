@@ -147,3 +147,15 @@ API Key：opencode.ai 后台生成的 OPENCODE_API_KEY
 - 音频资源来自 [tangx/New-Concept-English](https://github.com/tangx/New-Concept-English)
 - 中文字幕由原项目使用 Gemini AI 生成
 - 本项目仅供个人学习研究使用，非商业用途，请支持正版教材
+
+## 每日学习与 AI 周报（英语教官）
+
+日常建议顺序（首页「今日学习」清单可勾选，按本地日期重置）：
+
+1. 阅读 / 点读本课  
+2. 今日补漏（拼写 + 句型短练）  
+3. 回译本课  
+4. 生词本测验  
+
+设置 → **导出给 AI 的周报**：选择起止日期后导出 Markdown（给教练读）和同范围 JSON（可选解析）。  
+这与「导出所有数据（JSON）」不同——后者是完整备份/迁移。
