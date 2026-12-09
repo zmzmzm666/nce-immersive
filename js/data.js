@@ -8,6 +8,7 @@
 
 import { isSupabaseConfigured, SUPABASE_CONFIG } from './supabase-config.js';
 import { lookupLocalMeaning } from './dictionary.js';
+import { SessionTaskStore } from './sessionTask.js';
 
 const LOCAL_KEYS = {
   session: 'nce.local.session',
@@ -300,7 +301,66 @@ function buildAiReportMarkdown(json) {
     });
   }
   lines.push('');
+  lines.push('## 7. 一次任务进度');
+  const tasks = json.tasks || {};
+  const describeTask = (task) => {
+    if (!task) return '（无）';
+    const flag = (v) => (v ? '✅' : '⬜');
+    return [
+      `- 第 ${task.number} 次任务（新概念二）：阅读第 ${task.readLesson} 课 ${flag(task.readDone)}｜回译第 ${task.translateLesson} 课 ${flag(task.translateDone)}｜弱项训练 ${flag(task.drillDone)}${task.completedAt ? `｜完成于 ${task.completedAt}` : ''}`,
+    ].join('\n');
+  };
+  lines.push(describeTask(tasks.currentTask));
+  const history = tasks.taskHistory || [];
+  if (history.length) {
+    lines.push('- 已完成并归档的任务：');
+    history.forEach((task) => lines.push(`  ${describeTask(task)}`));
+  }
+  lines.push('');
+
+  lines.push('## 8. 阅读理解题（未批改，请英语教官判题）');
+  const comprehensionList = [];
+  if (tasks.currentTask?.comprehension) comprehensionList.push(tasks.currentTask.comprehension);
+  history.forEach((task) => {
+    if (task.comprehension) comprehensionList.push(task.comprehension);
+  });
+  const comprehensionInRange = comprehensionList.filter((c) => inLocalRange(c.submittedAt, dateRange));
+  if (!comprehensionInRange.length) {
+    lines.push('（无）');
+  } else {
+    comprehensionInRange.forEach((c) => {
+      lines.push(`### ${c.lessonId}（${c.submittedAt || ''}）`);
+      (c.answers || []).forEach((a, i) => {
+        lines.push(`${i + 1}. ${a.prompt}`);
+        lines.push(`   - 回答：${mdEscape(a.answer || '（未作答）')}`);
+      });
+      lines.push('');
+    });
+  }
+  lines.push('');
+
+  lines.push('## 9. 弱项训练记录');
+  const drills = (tasks.drillLog || []).filter((d) => inLocalRange(d.at, dateRange));
+  if (!drills.length) {
+    lines.push('（无）');
+  } else {
+    drills.forEach((d, i) => {
+      lines.push(`### 第 ${i + 1} 组（${d.at || ''}${d.taskNumber ? `，任务 ${d.taskNumber}` : ''}）：答对 ${d.correct} / ${d.total}`);
+      (d.items || []).forEach((item) => {
+        const mark = item.correct ? '✅' : item.skipped ? '⏭️' : '❌';
+        lines.push(`- ${mark} [${item.category || ''}] ${item.prompt} ｜ 你的答案：${item.skipped ? '（跳过）' : item.userAnswer || ''} ｜ 参考：${item.expected || ''}`);
+      });
+      lines.push('');
+    });
+  }
+  lines.push('');
   return lines.join('\n');
+}
+
+function inLocalRange(iso, dateRange) {
+  if (!dateRange) return true;
+  const day = toLocalDateKey(iso);
+  return Boolean(day) && day >= dateRange.start && day <= dateRange.end;
 }
 
 
@@ -967,6 +1027,7 @@ export class DataService {
       vocabularyAdded: vocabAddedInRange,
       summaries: summariesInRange,
       errorSummary: errorAgg,
+      tasks: new SessionTaskStore({ dataService: this }).exportSnapshot(),
     };
 
     const markdown = buildAiReportMarkdown(json);

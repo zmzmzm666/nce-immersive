@@ -399,7 +399,17 @@ export class VocabularyManager {
       };
       submitBtn.addEventListener('click', submit);
       input.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') submit();
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        // 不让这次回车冒泡到页面级快捷键，否则提交的同一次回车会直接跳到下一题
+        event.stopPropagation();
+        // 已出结果时，再按回车进入下一题
+        const nextBtn = this.quizBody.querySelector('.quiz-next');
+        if (submitBtn.disabled && nextBtn && !nextBtn.classList.contains('hidden')) {
+          nextBtn.click();
+          return;
+        }
+        submit();
       });
       input.focus();
     }

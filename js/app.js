@@ -11,11 +11,17 @@ import { VocabularyManager } from './vocabulary.js';
 import { TranslationManager } from './translation.js';
 import { SettingsManager } from './settings.js';
 import { DailyDrillManager } from './dailyDrill.js';
+import {
+  SessionTaskStore,
+  COMPREHENSION_QUESTIONS,
+  lessonNumberFromId,
+} from './sessionTask.js';
 import { ReadingSystem } from './ReadingSystem.js';
 import { lookupWord } from './dictionary.js';
 import { createSpeakerButton } from './pronunciation.js';
 
 const VIEW_IDS = [
+  'homeView',
   'playerView',
   'vocabView',
   'quizView',
@@ -63,14 +69,16 @@ export class App {
     this.settingsManager = new SettingsManager({
       toast: (message, type) => this.toast(message, type),
     });
+    this.taskStore = new SessionTaskStore({ dataService });
+    /** 当前课文页是从任务进入的：'read' | 'translate' | null（自选课文） */
+    this.lessonContext = null;
+    this.readingCheckStage = 'idle';
+
     this.dailyDrillManager = new DailyDrillManager({
       toast: (message, type) => this.toast(message, type),
       switchView: (view) => this.switchView(view),
-      onStartBackTranslate: () => document.getElementById('backTranslateBtn')?.click(),
-      onOpenVocabQuiz: () => {
-        this.switchView('vocab');
-        queueMicrotask(() => document.getElementById('startQuizBtn')?.click());
-      },
+      taskStore: this.taskStore,
+      onOpenTaskLesson: (kind) => this.openTaskLesson(kind),
     });
 
     this.authManager = new AuthManager({
@@ -114,7 +122,7 @@ export class App {
     this.userModeBadge.classList.toggle('supabase', mode === 'supabase');
 
     this.ensureReadingSystem();
-    this.switchView('player');
+    this.switchView('home');
     this.vocabManager.refresh();
     this.translationManager.refresh();
   }
@@ -123,7 +131,10 @@ export class App {
     if (this.readingSystem) return;
     this.readingSystem = new ReadingSystem();
     this.readingSystem.onWordClick = (word, element) => this.showWordPopup(word, element);
-    this.readingSystem.onUnitLoaded = () => this.updateLessonToolbar();
+    this.readingSystem.onUnitLoaded = () => {
+      this.updateLessonToolbar();
+      this.renderReadingCheck();
+    };
     this.readingSystem.onBackTranslationModeChange = () => {};
   }
 
@@ -141,7 +152,25 @@ export class App {
 
   bindHeaderEvents() {
     document.getElementById('appTitle').addEventListener('click', () => {
-      this.switchView('player');
+      this.goHome();
+    });
+    document.getElementById('homeNavBtn')?.addEventListener('click', () => {
+      this.goHome();
+    });
+    document.getElementById('libraryNavBtn')?.addEventListener('click', () => {
+      this.openLibrary();
+    });
+    document.getElementById('homeLibraryBtn')?.addEventListener('click', () => {
+      this.openLibrary();
+    });
+    document.getElementById('libraryHomeBtn')?.addEventListener('click', () => {
+      this.goHome();
+    });
+    document.getElementById('homeVocabBtn')?.addEventListener('click', () => {
+      this.switchView('vocab');
+    });
+    document.getElementById('homeTranslationsBtn')?.addEventListener('click', () => {
+      this.switchView('translations');
     });
 
     document.getElementById('vocabNavBtn').addEventListener('click', () => {
@@ -152,9 +181,6 @@ export class App {
     });
     document.getElementById('settingsNavBtn').addEventListener('click', () => {
       this.switchView('settings');
-    });
-    document.getElementById('dailyDrillNavBtn')?.addEventListener('click', () => {
-      this.dailyDrillManager.openDrill();
     });
 
     this.userMenuBtn.addEventListener('click', (event) => {
@@ -188,9 +214,183 @@ export class App {
     if (view === 'settings') this.settingsManager.load();
     if (view === 'player') {
       this.updateLessonToolbar();
-      this.dailyDrillManager?.renderChecklist();
     }
-    if (view === 'dailyDrill') this.dailyDrillManager?.renderChecklist();
+    if (view === 'home') this.dailyDrillManager?.renderHome();
+  }
+
+  goHome() {
+    this.leaveLessonContext();
+    this.switchView('home');
+  }
+
+  /** 自选课文：原来的课程列表 + 课文页，不带任务流程 */
+  openLibrary() {
+    this.leaveLessonContext();
+    this.switchView('player');
+  }
+
+  leaveLessonContext() {
+    if (!this.lessonContext) return;
+    this.lessonContext = null;
+    this.readingCheckStage = 'idle';
+    const rs = this.readingSystem;
+    if (rs?.state.backTranslationMode) rs.exitBackTranslation();
+    rs?.restoreTranslationPreference?.();
+    this.renderReadingCheck();
+    this.updateTaskBadge();
+  }
+
+  /**
+   * 从任务清单进入指定课文
+   * @param {'read'|'translate'} kind
+   */
+  async openTaskLesson(kind) {
+    this.ensureReadingSystem();
+    const rs = this.readingSystem;
+    try {
+      await rs.ready;
+    } catch {
+      // 初始化失败时继续尝试按任务加载
+    }
+    const task = await this.taskStore.getCurrentTask();
+    const lessonNumber = kind === 'read' ? task.readLesson : task.translateLesson;
+
+    this.lessonContext = kind;
+    this.readingCheckStage = 'idle';
+    this.switchView('player');
+
+    if (rs.state.backTranslationMode) rs.exitBackTranslation();
+    if ((rs.state.bookKey || '') !== task.bookKey) {
+      await rs.applyBookChange(task.bookKey);
+    }
+    const index = lessonNumber - 1;
+    if (index < 0 || index >= rs.state.units.length) {
+      this.toast(`找不到新概念二第 ${lessonNumber} 课`, 'error');
+      return;
+    }
+    await rs.loadUnitByIndex(index, { shouldScrollUnitIntoView: true });
+
+    if (kind === 'read') {
+      // 已做过理解题：直接双语回看；否则只显示英文原文
+      const done = task.readDone && task.comprehension;
+      rs.setTranslationMode(done ? 'show' : 'english', { persist: false });
+      this.readingCheckStage = done ? 'done' : 'idle';
+    } else {
+      rs.enterBackTranslation();
+    }
+    this.updateLessonToolbar();
+    this.updateTaskBadge();
+    this.renderReadingCheck();
+  }
+
+  updateTaskBadge() {
+    const badge = document.getElementById('taskContextBadge');
+    if (!badge) return;
+    const task = this.taskStore.readCurrent();
+    if (!this.lessonContext || !task) {
+      badge.classList.add('hidden');
+      return;
+    }
+    const lesson = this.lessonContext === 'read' ? task.readLesson : task.translateLesson;
+    badge.textContent = `第 ${task.number} 次任务 · ${this.lessonContext === 'read' ? '阅读' : '回译'} 第 ${lesson} 课`;
+    badge.classList.remove('hidden');
+  }
+
+  // =========================================================================
+  // 阅读理解题
+  // =========================================================================
+
+  renderReadingCheck() {
+    const panel = document.getElementById('readingCheckPanel');
+    if (!panel) return;
+    const rs = this.readingSystem;
+    const task = this.taskStore.readCurrent();
+    const meta = rs?.getCurrentLessonMeta?.();
+    const currentNumber = lessonNumberFromId(meta?.lessonId, task?.bookKey);
+    const visible =
+      this.lessonContext === 'read' &&
+      task &&
+      currentNumber === task.readLesson &&
+      !rs?.state.backTranslationMode;
+
+    panel.classList.toggle('hidden', !visible);
+    if (!visible) return;
+
+    const saved = task.comprehension && task.comprehension.lessonNumber === task.readLesson
+      ? task.comprehension
+      : null;
+
+    if (this.readingCheckStage === 'idle') {
+      panel.innerHTML = `
+        <div class="reading-check-row">
+          <p>读完这篇课文后，做几道理解题。答案不在这里批改，会随周报导出，周末一起看。</p>
+          <button type="button" class="primary-btn" id="readingCheckStartBtn">读完了，做理解题</button>
+        </div>`;
+      panel.querySelector('#readingCheckStartBtn')?.addEventListener('click', () => {
+        this.readingCheckStage = 'questions';
+        this.renderReadingCheck();
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+      return;
+    }
+
+    if (this.readingCheckStage === 'questions') {
+      panel.innerHTML = `
+        <h3>阅读理解 · 第 ${task.readLesson} 课</h3>
+        <div class="reading-check-actions">
+          <button type="button" class="primary-btn" id="readingCheckDoneBtn">完成</button>
+        </div>
+        <div class="reading-check-questions">
+          ${COMPREHENSION_QUESTIONS.map(
+            (q, i) => `
+            <label class="reading-check-question">
+              <span>${i + 1}. ${escapeHTMLLocal(q.prompt)}</span>
+              <textarea rows="2" data-question-id="${q.id}" placeholder="写下你的回答..."></textarea>
+            </label>`
+          ).join('')}
+        </div>`;
+      panel.querySelector('#readingCheckDoneBtn')?.addEventListener('click', () => {
+        const answers = COMPREHENSION_QUESTIONS.map((q) => ({
+          id: q.id,
+          prompt: q.prompt,
+          answer: panel.querySelector(`textarea[data-question-id="${q.id}"]`)?.value.trim() || '',
+        }));
+        this.taskStore.saveComprehension(task.readLesson, answers);
+        this.readingCheckStage = 'done';
+        rs.setTranslationMode('show', { persist: false });
+        this.renderReadingCheck();
+        this.toast('✅ 已保存理解题答案，已切换成双语，可以回看');
+      });
+      return;
+    }
+
+    // done
+    panel.innerHTML = `
+      <h3>阅读理解 · 第 ${task.readLesson} 课 <span class="task-done-tag">已完成</span></h3>
+      <p class="reading-check-note">现在是双语显示，可以对照回看自己理解得对不对。答案会随周报导出。</p>
+      <div class="reading-check-actions">
+        <button type="button" class="nav-btn" id="readingCheckRedoBtn">重做理解题</button>
+        <button type="button" class="primary-btn" id="readingCheckHomeBtn">回到任务清单</button>
+      </div>
+      ${
+        saved
+          ? `<ul class="reading-check-saved">${saved.answers
+              .map(
+                (a, i) =>
+                  `<li><span>${i + 1}. ${escapeHTMLLocal(a.prompt)}</span><p>${escapeHTMLLocal(
+                    a.answer || '（未作答）'
+                  )}</p></li>`
+              )
+              .join('')}</ul>`
+          : ''
+      }`;
+    panel.querySelector('#readingCheckRedoBtn')?.addEventListener('click', () => {
+      this.readingCheckStage = 'questions';
+      this.renderReadingCheck();
+    });
+    panel.querySelector('#readingCheckHomeBtn')?.addEventListener('click', () => this.goHome());
+    panel.scrollTop = 0;
+    document.querySelector('.lyrics-container')?.scrollTo?.({ top: 0 });
   }
 
   updateLessonToolbar() {
@@ -212,8 +412,11 @@ export class App {
       const sentences = rs.getBackTranslationSentences();
       const saved = await this.translationManager.saveExercise(meta, sentences);
       if (saved) {
-        this.dailyDrillManager?.markStep('translate', true);
+        this.taskStore.noteTranslationSaved(meta.lessonId);
         rs.exitBackTranslation();
+        if (this.lessonContext === 'translate') {
+          this.goHome();
+        }
       }
     });
   }
@@ -505,3 +708,12 @@ function escapeHTML(text) {
  * 
  * @module main
  */
+
+function escapeHTMLLocal(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}

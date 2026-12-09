@@ -109,7 +109,8 @@
       <p class="subtitle">New Concept English · Immersive Learning</p>
     </div>
     <div class="header-actions">
-      <button id="dailyDrillNavBtn" class="header-nav-btn" type="button">🎯 今日补漏</button>
+      <button id="homeNavBtn" class="header-nav-btn" type="button">🏠 任务</button>
+      <button id="libraryNavBtn" class="header-nav-btn" type="button">📚 自选课文</button>
       <button id="vocabNavBtn" class="header-nav-btn" type="button">📖 生词本</button>
       <button id="translationsNavBtn" class="header-nav-btn" type="button">📝 我的回译练习</button>
       <button id="settingsNavBtn" class="header-nav-btn" type="button">⚙️ 设置</button>
@@ -141,7 +142,17 @@
     </div>
   </header>
 
-  <!-- ============ 默认视图：课程列表 + 课文学习 ============ -->
+  <!-- ============ 首页：一次任务清单 ============ -->
+  <section id="homeView" class="module-view hidden">
+    <div id="taskHomeBody" class="task-home"></div>
+    <div class="task-home-links">
+      <button id="homeLibraryBtn" class="nav-btn" type="button">📚 自选课文</button>
+      <button id="homeVocabBtn" class="nav-btn" type="button">📖 生词本 · 拼写练习</button>
+      <button id="homeTranslationsBtn" class="nav-btn" type="button">📝 我的回译练习</button>
+    </div>
+  </section>
+
+  <!-- ============ 自选课文：课程列表 + 课文学习 ============ -->
   <div class="container" id="playerView">
     <aside class="unit-list desktop-only">
       <h2>课程列表</h2>
@@ -149,18 +160,6 @@
     </aside>
 
     <div class="player-column">
-    <!-- 今日学习清单 -->
-    <div id="dailyPlanPanel" class="daily-plan-panel">
-      <div class="daily-plan-head">
-        <div>
-          <strong>📅 今日学习</strong>
-          <span class="daily-plan-sub">建议顺序：阅读 → 补漏 → 回译 → 生词</span>
-        </div>
-        <button id="dailyPlanToggle" class="nav-btn small" type="button" aria-expanded="true">收起</button>
-      </div>
-      <ul id="dailyPlanList" class="daily-plan-list"></ul>
-    </div>
-
       <main class="player-section">
         <div class="book-info">
           <img id="bookCover" src="" alt="课本封面" class="book-cover" />
@@ -236,6 +235,8 @@
 
         <!-- 当前课目标题 + 回译练习入口 -->
         <div class="lesson-toolbar" id="lessonToolbar" hidden>
+          <button id="libraryHomeBtn" class="nav-btn small" type="button">← 任务清单</button>
+          <span id="taskContextBadge" class="task-context-badge hidden"></span>
           <span id="currentLessonLabel" class="lesson-label"></span>
           <button id="backTranslateBtn" class="primary-btn small" type="button">✍️ 回译练习</button>
           <button id="exitBackTranslateBtn" class="nav-btn small hidden" type="button">← 返回课文</button>
@@ -254,6 +255,9 @@
             <button id="saveBackTranslateBtn" class="primary-btn" type="button">💾 完成回译</button>
           </div>
         </section>
+
+        <!-- 阅读理解题（任务阅读时显示） -->
+        <section id="readingCheckPanel" class="reading-check-panel hidden" aria-label="阅读理解题"></section>
       </main>
     </div>
   </div>
@@ -326,7 +330,7 @@
   <section id="dailyDrillView" class="module-view hidden">
     <div class="module-header">
       <button id="dailyDrillBackBtn" class="nav-btn" type="button">← 返回</button>
-      <h2>🎯 今日补漏</h2>
+      <h2>🎯 弱项训练</h2>
       <span id="dailyDrillProgress" class="quiz-progress">0/0</span>
     </div>
     <div id="dailyDrillBody" class="quiz-body"></div>

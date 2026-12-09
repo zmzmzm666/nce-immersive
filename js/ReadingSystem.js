@@ -59,7 +59,7 @@ export class ReadingSystem {
     };
 
     // 启动初始化
-    this.init();
+    this.ready = this.init();
   }
 
   // =========================================================================
@@ -983,6 +983,27 @@ export class ReadingSystem {
       currentIndex === -1 ? 0 : (currentIndex + 1) % this.config.TRANSLATION_MODES.length;
     this.state.translationMode = this.config.TRANSLATION_MODES[nextIndex];
     setStorage(this.config.STORAGE_KEYS.TRANSLATION_MODE, this.state.translationMode);
+    this.updateTranslationToggle();
+  }
+
+  /**
+   * 直接设置翻译显示模式（任务阅读用）
+   * @param {'show'|'english'|'chinese'|'blur'} mode
+   * @param {{persist?: boolean}} [options] persist=false 时不改用户保存的偏好
+   */
+  setTranslationMode(mode, { persist = true } = {}) {
+    if (!this.config.TRANSLATION_MODES.includes(mode)) return;
+    this.state.translationMode = mode;
+    if (persist) setStorage(this.config.STORAGE_KEYS.TRANSLATION_MODE, mode);
+    this.updateTranslationToggle();
+  }
+
+  /** 恢复用户保存的翻译显示偏好 */
+  restoreTranslationPreference() {
+    const storedMode = getStorage(this.config.STORAGE_KEYS.TRANSLATION_MODE);
+    this.state.translationMode = this.config.TRANSLATION_MODES.includes(storedMode)
+      ? storedMode
+      : this.config.TRANSLATION_MODES[0];
     this.updateTranslationToggle();
   }
 
