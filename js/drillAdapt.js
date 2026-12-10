@@ -1,0 +1,1018 @@
+/**
+ * 弱项训练的出题、判分和词级对照。
+ * 纯函数，不访问网络，也不调用任何模型。
+ * 做题记录来自 sessionTask.logDrill 写在 localStorage 的 nce.task.drillLog
+ *（只有浏览器本地，没有远程副本）；本模块按题号汇总后再写一份 nce.drill.itemStats。
+ *
+ * @module drillAdapt
+ */
+
+/** 结果页：答对了但和参考答案字面不同时的一句说明 */
+export const DRILL_CHECK_NOTE =
+  '考点对了，算对。红色是和参考答案不同的地方：看看是手误、真错，还是只是说法不同。';
+
+export const ITEM_STATS_KEY = 'nce.drill.itemStats';
+
+const NEVER_SEEN_WEIGHT = 2.5;
+const LEARNING_WEIGHT = 1.4;
+const SAME_DAY_MISS_WEIGHT = 0.8;
+const DUE_WINDOW_WEIGHT = 100;
+const OVERDUE_WEIGHT = 90;
+const MASTERED_REVIEW_WEIGHT = 0.45;
+const MASTERED_STREAK = 3;
+const MASTERED_GAP_DAYS = 14;
+const CATEGORY_WINDOW = 20;
+
+/*
+ * 弱项题库（英语教官每周改这里）
+ *
+ * 加一道题，照着现有的抄一条，填这些字段：
+ *   id        唯一，而且以后不要改。做题记录按 id 累计，改了 id 就等于一道新题。
+ *   category  薄弱点类别。近期错误率高的类别会多抽几题。
+ *   type      spelling 拼写 | fill 填空 | fix 改错 | translate 翻译
+ *   prompt    题干。把时态、人称、时间写进题干，避免好几种答案都能算对。
+ *   answer    最想让学习者看到的参考答案。
+ *   answers   可选。其它同样算对的完整答案（字符串数组）。
+ *   accept    可选。整句正则。已经写好的不用删，判分会继续用。
+ *   check     可选。考点碎片，正则数组。改错、翻译、整句题要写。
+ *             每一条都命中，并且答案不要短得离谱（不少于最长参考答案词数的大约一半），就算对。
+ *             拼写题不要写 check，必须和答案一致。
+ *   tip       做错时给学习者看的一句说明。
+ * 退役：删掉这条，或者加上 retired: true。退役的题不再抽，旧的做题记录还留着。
+ */
+export const BUILTIN_DRILLS = [
+  // 拼写（精确匹配，不要加 check）
+  { id: 'sp-caught', category: '拼写', type: 'spelling', prompt: '拼写：抓住（catch 的过去式）', answer: 'caught', tip: 'c + augh + t，和 taught、daughter 一样是 augh。' },
+  { id: 'sp-receive', category: '拼写', type: 'spelling', prompt: '拼写：收到（动词原形）', answer: 'receive', tip: 'i before e, except after c：rec-ei-ve。要原形 receive，不是 received。' },
+  { id: 'sp-favourite', category: '拼写', type: 'spelling', prompt: '拼写：最喜欢的（英式）', answer: 'favourite', tip: 'favour + ite，中间是 ou。' },
+  { id: 'sp-immediately', category: '拼写', type: 'spelling', prompt: '拼写：立刻', answer: 'immediately', tip: 'im-medi-ate-ly，两个 m。' },
+  { id: 'sp-brother', category: '拼写', type: 'spelling', prompt: '拼写：兄弟', answer: 'brother', tip: 'bro-ther，不要写成 borother。' },
+  { id: 'sp-week', category: '拼写', type: 'spelling', prompt: '拼写：星期、周（不是“弱”）', answer: 'week', tip: 'week 是周；weak 是弱。' },
+  { id: 'sp-cute', category: '拼写', type: 'spelling', prompt: '拼写：可爱的', answer: 'cute', tip: 'c-u-t-e，不要写成 cuet。' },
+
+  // 不规则动词
+  { id: 'irr-catch', category: '不规则动词', type: 'fill', prompt: '写出 catch 的过去式：', answer: 'caught', tip: 'catch → caught（不是 catched）。' },
+  { id: 'irr-drink', category: '不规则动词', type: 'fill', prompt: '写出 drink 的过去式：', answer: 'drank', tip: 'drink → drank（过去式）；drunk 是过去分词。' },
+  { id: 'irr-take', category: '不规则动词', type: 'fill', prompt: '写出 take 的过去式：', answer: 'took', tip: 'take → took（不是 taked）。' },
+  { id: 'irr-run', category: '不规则动词', type: 'fill', prompt: '写出 run 的过去式：', answer: 'ran', tip: 'run → ran（不是 runed）。' },
+  { id: 'irr-bring', category: '不规则动词', type: 'fill', prompt: '写出 bring 的过去式：', answer: 'brought', tip: 'bring → brought。' },
+  {
+    id: 'irr-see-pp',
+    category: '不规则动词',
+    type: 'fill',
+    prompt: '填空：I have never ______ snow.（see 的过去分词）',
+    answer: 'seen',
+    answers: ['I have never seen snow.'],
+    check: [/\bseen\b/i],
+    tip: 'see → saw → seen，have 后面用过去分词。',
+  },
+  {
+    id: 'irr-did-see',
+    category: '不规则动词',
+    type: 'fix',
+    prompt: '改错：Did you saw him yesterday?',
+    answer: 'Did you see him yesterday?',
+    check: [/\bdid\b/i, /\bsee\b/i],
+    tip: '有 did，后面的动词回原形。',
+  },
+  {
+    id: 'irr-didnt-go',
+    category: '不规则动词',
+    type: 'fix',
+    prompt: "改错：She didn't went to work on Monday.",
+    answer: "She didn't go to work on Monday.",
+    check: [/\bdid not\b/i, /\bgo\b/i],
+    tip: "didn't 后面用原形 go。",
+  },
+
+  // be 和句子骨架
+  {
+    id: 'be-want',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错：I am want a cup of tea.',
+    answer: 'I want a cup of tea.',
+    check: [/\bi want\b/i],
+    tip: '动作动词前面不加 be。',
+  },
+  {
+    id: 'be-work',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时）：She is work in a bank.',
+    answer: 'She works in a bank.',
+    check: [/\bworks\b/i],
+    tip: '一般现在时：实义动词直接作谓语，主语 she 要加 -s，不要写成 is working。',
+  },
+  {
+    id: 'be-cute',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错：The cat very cute yesterday.',
+    answer: 'The cat was very cute yesterday.',
+    answers: ['Yesterday the cat was very cute.', 'Yesterday, the cat was very cute.'],
+    check: [/\bwas\b/i],
+    tip: '形容词前面要有 be。yesterday 表示过去，the cat 用 was。',
+  },
+  {
+    id: 'be-tired-yesterday',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错：Why are you so tired yesterday?',
+    answer: 'Why were you so tired yesterday?',
+    check: [/\bwere\b/i, /\byesterday\b/i],
+    tip: 'yesterday 表示过去，be 用 was/were。',
+  },
+
+  // 问句
+  {
+    id: 'q-received',
+    category: '问句',
+    type: 'fix',
+    prompt: '改错：When did you received the letter?',
+    answer: 'When did you receive the letter?',
+    check: [/\bdid\b/i, /\breceive\b/i],
+    tip: 'did 已经表示过去，receive 用原形。',
+  },
+  {
+    id: 'q-where',
+    category: '问句',
+    type: 'fix',
+    prompt: '改错：Where he went yesterday?',
+    answer: 'Where did he go yesterday?',
+    check: [/\bwhere\b/i, /\bdid\b/i, /\bgo\b/i],
+    tip: '疑问词 + did + 主语 + 动词原形。',
+  },
+  {
+    id: 'q-what-time',
+    category: '问句',
+    type: 'translate',
+    prompt: '翻译：你昨天几点到家的？',
+    answer: 'What time did you get home yesterday?',
+    answers: ['What time did you come home yesterday?', 'What time did you arrive home yesterday?', 'What time did you arrive at home yesterday?', 'What time did you reach home yesterday?', 'When did you get home yesterday?'],
+    accept: [/^(?:at )?what time did you (?:(?:get|come|reach) (?:back )?home|arrive (?:back )?(?:at )?home) yesterday\??$/i, /^when did you (?:(?:get|come|reach) (?:back )?home|arrive (?:back )?(?:at )?home) yesterday\??$/i, /^what time yesterday did you (?:(?:get|come|reach) (?:back )?home|arrive (?:back )?(?:at )?home)\??$/i, /^yesterday,? what time did you (?:(?:get|come|reach) (?:back )?home|arrive (?:back )?(?:at )?home)\??$/i],
+    check: [/\b(what time|when)\b/i, /\bdid\b/i, /\b(get|come|arrive|reach)\b/i, /\bhome\b/i, /\byesterday\b/i],
+    tip: '问几点用 What time（When 也可以）；“到家”用 get / come / arrive / reach home。back 不能单独当动词。',
+  },
+  {
+    id: 'q-how-many',
+    category: '问句',
+    type: 'translate',
+    prompt: '翻译：他上周买了几本书？',
+    answer: 'How many books did he buy last week?',
+    answers: ['Last week, how many books did he buy?', 'Last week how many books did he buy?'],
+    check: [/\bhow many\b/i, /\bbooks\b/i, /\bdid\b/i, /\bbuy\b/i],
+    tip: 'How many + 名词 + did + 主语 + 动词原形；last week 前不加 at，也可以放在句首。',
+  },
+
+  // 第三人称单数
+  {
+    id: '3sg-likes',
+    category: '第三人称单数',
+    type: 'fix',
+    prompt: '改错：My brother is an engineer, he like his job.',
+    answer: 'My brother is an engineer, and he likes his job.',
+    answers: ['My brother is an engineer and he likes his job.', 'My brother is an engineer. He likes his job.', 'My brother is an engineer; he likes his job.', 'My brother is an engineer who likes his job.'],
+    check: [/\blikes\b/i, /\band\b|\bwho\b|\.\s+he\b/i],
+    tip: 'he/she/it + 现在时，动词加 -s。逗号不能直接连两句：加 and，或分成两句。',
+  },
+  {
+    id: '3sg-goes',
+    category: '第三人称单数',
+    type: 'fill',
+    prompt: '填空：He ______ (go) to school by bus every day.',
+    answer: 'goes',
+    answers: ['He goes to school by bus every day.'],
+    check: [/\bgoes\b/i],
+    tip: '第三人称单数，go → goes。',
+  },
+
+  // 现在完成时
+  {
+    id: 'pf-has-been',
+    category: '现在完成时',
+    type: 'fill',
+    prompt: '填空：He __________ (be) there for six months.（他已经在那儿六个月了）',
+    answer: 'has been',
+    answers: ['He has been there for six months.'],
+    check: [/\bhas been\b/i],
+    tip: '现在完成时：has been … for + 时长。主语 he 用 has，不用 have。',
+  },
+  {
+    id: 'pf-three-years',
+    category: '现在完成时',
+    type: 'fix',
+    prompt: '改错（现在还在学）：I learned English for three years.',
+    answer: 'I have learned English for three years.',
+    answers: ['I have been learning English for three years.', 'I have studied English for three years.', 'I have been studying English for three years.', 'I have learnt English for three years.'],
+    accept: [/^i(?: have|'ve) (?:been learning|been studying|learned|learnt|studied) english for three years(?: now)?\.?$/i],
+    check: [/\b(have|'ve)\b/i, /\b(learned|learnt|studied|been learning|been studying)\b/i, /\bfor three years\b/i],
+    tip: '一直持续到现在，用 have/has + 过去分词（learned 或英式 learnt），或 have been doing。',
+  },
+  {
+    id: 'pf-been-to',
+    category: '现在完成时',
+    type: 'fix',
+    prompt: '改错：Have you ever gone Shanghai?',
+    answer: 'Have you ever been to Shanghai?',
+    check: [/\bbeen to\b/i, /\bshanghai\b/i],
+    tip: '去过某地：have been to；have gone to 是去了还没回来。',
+  },
+  {
+    id: 'pf-since',
+    category: '现在完成时',
+    type: 'fill',
+    prompt: '填 for 或 since：She has been ill ______ Monday.',
+    answer: 'since',
+    answers: ['She has been ill since Monday.'],
+    check: [/\bsince monday\b/i],
+    tip: 'since + 起点；for + 一段时间。',
+  },
+  {
+    id: 'pf-yet',
+    category: '现在完成时',
+    type: 'translate',
+    prompt: '翻译（用现在完成时，yet 放句尾）：他还没回家。',
+    answer: "He hasn't come home yet.",
+    answers: ["He hasn't gone home yet.", "He hasn't got home yet.", "He hasn't gotten home yet.", "He hasn't returned home yet."],
+    accept: [/^he (?:has not|hasn't) (?:come|gone|gotten|got|returned) (?:back )?home yet\.?$/i, /^he (?:has not|hasn't) yet (?:come|gone|gotten|got|returned) (?:back )?home\.?$/i],
+    check: [/\b(?:has not|hasn't)\b/i, /\b(?:come|gone|got|gotten|returned)\b/i, /\bhome\b/i, /\byet\b/i],
+    tip: '否定的完成时 + yet。回家可以说 come home / go home / return home。',
+  },
+
+  // 冠词
+  {
+    id: 'art-engineer',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the 或不填：Tim is ______ engineer.（说他的职业）',
+    answer: 'an',
+    answers: ['Tim is an engineer.'],
+    check: [/\ban\s+engineer\b/i],
+    tip: '元音音素开头用 an。说职业用 a/an，不用 the。',
+  },
+  {
+    id: 'art-park',
+    category: '冠词',
+    type: 'fix',
+    prompt: "改错（双方都知道的那个公园）：I didn't go to park last Sunday.",
+    answer: "I didn't go to the park last Sunday.",
+    answers: ["I didn't go to that park last Sunday."],
+    check: [/\b(?:the|that) park\b/i],
+    tip: '双方都知道的那个公园，用 the park（that park 也可以）。',
+  },
+  {
+    id: 'art-bed',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the 或不填（不填就写 ×）：She goes to ______ bed at eleven.',
+    answer: '×',
+    answers: ['She goes to bed at eleven.'],
+    accept: [/^(×|x|不填|\/|无|-)$/i],
+    check: [/\bto bed\b/i],
+    tip: 'go to bed 是固定短语，不加冠词。',
+  },
+  {
+    id: 'art-piano',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the 或不填：He can play ______ piano.',
+    answer: 'the',
+    answers: ['He can play the piano.'],
+    check: [/\bthe piano\b/i],
+    tip: '乐器前加 the：play the piano。',
+  },
+  {
+    id: 'art-second',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填第二空（a 或 the）：I bought a book. ______ book is very interesting.',
+    answer: 'the',
+    answers: ['I bought a book. The book is very interesting.'],
+    check: [/\bthe book is\b/i],
+    tip: '第二次提到同一个东西，用 the。',
+  },
+
+  // 介词和搭配
+  {
+    id: 'prep-sunday-afternoon',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: '填 at / on / in 或不填：We went to the park ______ Sunday afternoon.',
+    answer: 'on',
+    answers: ['We went to the park on Sunday afternoon.'],
+    check: [/\bon sunday afternoon\b/i],
+    tip: '具体某一天（包括某天的上午/下午）用 on。',
+  },
+  {
+    id: 'prep-last-night',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: '填 at / on / in 或不填（不填就写 ×）：He came back ______ last night.',
+    answer: '×',
+    answers: ['He came back last night.'],
+    accept: [/^(×|x|不填|\/|无|-)$/i],
+    check: [/\bback last night\b/i],
+    tip: 'last / this / next / every 前面不加介词。',
+  },
+  {
+    id: 'col-interested',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: "填空：I'm not really interested __________ fishing.",
+    answer: 'in',
+    answers: ["I'm not really interested in fishing."],
+    check: [/\binterested in\b/i],
+    tip: '固定搭配：interested in。',
+  },
+  {
+    id: 'col-good-at',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: '填空：He is good ______ maths.',
+    answer: 'at',
+    answers: ['He is good at maths.'],
+    check: [/\bgood at\b/i],
+    tip: '固定搭配：be good at。',
+  },
+  {
+    id: 'col-arrive-in',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: '填空：We arrived ______ Shanghai at night.',
+    answer: 'in',
+    answers: ['We arrived in Shanghai at night.'],
+    check: [/\barrived in\b/i],
+    tip: 'arrive in + 城市/国家；arrive at + 小地点。',
+  },
+  {
+    id: 'col-wait-for',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: "填空：I'm waiting ______ my friend.",
+    answer: 'for',
+    answers: ["I'm waiting for my friend."],
+    check: [/\bwaiting for\b/i],
+    tip: '固定搭配：wait for。',
+  },
+  {
+    id: 'col-business',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: "填空：It's none of your __________.",
+    answer: 'business',
+    answers: ['concern', "It's none of your business.", "It's none of your concern."],
+    check: [/\byour (?:business|concern)\b/i],
+    tip: '固定说法：none of your business，也可以 none of your concern。',
+  },
+
+  // 词的用法
+  {
+    id: 'use-well',
+    category: '词的用法',
+    type: 'fix',
+    prompt: '改错：Did you sleep good last night?',
+    answer: 'Did you sleep well last night?',
+    check: [/\bsleep well\b/i],
+    tip: '修饰动词用副词 well；good 是形容词。',
+  },
+  {
+    id: 'use-brought-me',
+    category: '词的用法',
+    type: 'translate',
+    prompt: '翻译：他昨天给我带了一本书。',
+    answer: 'He brought me a book yesterday.',
+    answers: ['He brought a book for me yesterday.', 'He brought a book to me yesterday.', 'Yesterday he brought me a book.', 'Yesterday, he brought me a book.'],
+    accept: [/^he brought (me (a|one) book|(a|one) book (for|to) me) yesterday\.?$/i, /^yesterday,? he brought (me (a|one) book|(a|one) book (for|to) me)\.?$/i],
+    check: [/\bbrought\b/i, /\bme\b/i],
+    tip: '“给我”要译出来：brought me / for me / to me。昨天放句尾或句首都可以。一本用 a 或 one。',
+  },
+];
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function normalizeAnswer(text) {
+  return String(text || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[’‘]/g, "'");
+}
+
+/**
+ * 只把这些缩写和完整形式看成同一个答案。
+ * 不包含 it's = it has、can't = can not、I've = I have 等未列出的情况。
+ */
+const CONTRACTION_PAIRS = [
+  ["isn't", 'is not'],
+  ["don't", 'do not'],
+  ["doesn't", 'does not'],
+  ["didn't", 'did not'],
+  ["i'm", 'i am'],
+  ["it's", 'it is'],
+  ["haven't", 'have not'],
+  ["hasn't", 'has not'],
+  ["can't", 'cannot'],
+  ["wasn't", 'was not'],
+  ["weren't", 'were not'],
+];
+
+function expandContractions(lowered) {
+  let s = lowered;
+  for (const [short, full] of CONTRACTION_PAIRS) {
+    const re = new RegExp(`(?<![a-z])${escapeRegExp(short)}(?![a-z])`, 'g');
+    s = s.replace(re, full);
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+/** 比较用：大小写、首尾/重复空格、句末一个或多个 . ? !（含全角），以及上表里的缩写。 */
+export function comparisonKey(text) {
+  const stripped = normalizeAnswer(text)
+    .toLowerCase()
+    .replace(/[.?!。？！]+$/u, '')
+    .trim();
+  return expandContractions(stripped);
+}
+
+function answerSurfaces(text) {
+  const normalized = normalizeAnswer(text);
+  const stripped = normalized.replace(/[.?!。？！]+$/u, '').trim();
+  return [normalized, stripped, comparisonKey(text)];
+}
+
+/**
+ * 参考答案、answers 列表里的任一字符串，或 accept 正则，都算对。
+ * @param {{ answer?: string, answers?: string[], accept?: RegExp[] }} item
+ * @param {string} userText
+ */
+export function drillAnswerMatches(item, userText) {
+  const key = comparisonKey(userText);
+  if (!key) return false;
+  const candidates = [item?.answer, ...(Array.isArray(item?.answers) ? item.answers : [])];
+  if (candidates.some((candidate) => candidate != null && comparisonKey(candidate) === key)) return true;
+  const patterns = Array.isArray(item?.accept) ? item.accept : [];
+  if (!patterns.length) return false;
+  const surfaces = answerSurfaces(userText);
+  return patterns.some((re) => surfaces.some((surface) => re.test(surface)));
+}
+
+/** 错题展示：主参考答案之外、写法确实不同的可接受答案。 */
+export function alsoAcceptedText(item) {
+  if (!item || !Array.isArray(item.answers)) return '';
+  const mainKey = comparisonKey(item.answer);
+  const seen = new Set();
+  const alts = [];
+  for (const candidate of item.answers) {
+    const text = String(candidate ?? '').trim();
+    if (!text) continue;
+    const key = comparisonKey(text);
+    if (!key || key === mainKey || seen.has(key)) continue;
+    seen.add(key);
+    alts.push(text);
+  }
+  return alts.length ? `（也可以：${alts.join(' / ')}）` : '';
+}
+
+function referenceStrings(item) {
+  const list = [];
+  if (item?.answer != null && String(item.answer).trim()) list.push(String(item.answer));
+  if (Array.isArray(item?.answers)) {
+    for (const candidate of item.answers) {
+      if (candidate != null && String(candidate).trim()) list.push(String(candidate));
+    }
+  }
+  return list;
+}
+
+function testRegex(pattern, text) {
+  if (!(pattern instanceof RegExp)) return false;
+  const flags = pattern.flags.includes('i') ? 'i' : '';
+  return new RegExp(pattern.source, flags).test(text);
+}
+
+/** 学习者眼里的词数：不展开缩写，去掉标点。 */
+function surfaceWords(text) {
+  const stripped = normalizeAnswer(text)
+    .replace(/[.,!?;:。？！、，；：'"“”()[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped ? stripped.split(' ') : [];
+}
+
+function minWordsForCheck(item) {
+  const counts = referenceStrings(item).map((text) => surfaceWords(text).length);
+  const longest = counts.length ? Math.max(...counts) : 0;
+  const sentence = item?.type === 'fix' || item?.type === 'translate' || longest >= 4;
+  if (!sentence) return 1;
+  return Math.max(1, Math.ceil(longest * 0.5));
+}
+
+function passesCheck(item, userText) {
+  if (!item || item.type === 'spelling') return false;
+  if (!Array.isArray(item.check) || !item.check.length) return false;
+  const texts = [normalizeAnswer(userText), comparisonKey(userText)];
+  const hit = item.check.every((pattern) => texts.some((text) => testRegex(pattern, text)));
+  if (!hit) return false;
+  return surfaceWords(userText).length >= minWordsForCheck(item);
+}
+
+function casePreservingExpand(text) {
+  let s = normalizeAnswer(text).replace(/[.?!。？！]+$/u, '').trim();
+  for (const [short, full] of CONTRACTION_PAIRS) {
+    const re = new RegExp(`(?<![A-Za-z])${escapeRegExp(short)}(?![A-Za-z])`, 'gi');
+    s = s.replace(re, (match) => {
+      const upper = match[0] !== match[0].toLowerCase() && match[0] === match[0].toUpperCase();
+      return upper ? full.charAt(0).toUpperCase() + full.slice(1) : full;
+    });
+  }
+  return s;
+}
+
+/** 对照用的词。比较时去掉标点；展示时保留学习者实际写下的符号，交给调用方做 HTML 转义。 */
+function diffTokens(text) {
+  const tokens = [];
+  for (const part of casePreservingExpand(text).split(/\s+/)) {
+    if (!part) continue;
+    const display = part.replace(/^[.?!。？！]+|[.?!。？！]+$/g, '');
+    if (!display) continue;
+    const key = display
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff×']+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!key) {
+      tokens.push({ key: display.toLowerCase(), display });
+      continue;
+    }
+    const pieces = key.split(' ');
+    if (pieces.length === 1) {
+      tokens.push({ key, display });
+      continue;
+    }
+    pieces.forEach((piece, index) => {
+      tokens.push({ key: piece, display: index === 0 ? display : piece });
+    });
+  }
+  return tokens;
+}
+
+function keyTokens(text) {
+  return diffTokens(text).map((token) => token.key);
+}
+
+function alignWords(user, ref) {
+  const n = user.length;
+  const m = ref.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = 1; i <= n; i += 1) dp[i][0] = i;
+  for (let j = 1; j <= m; j += 1) dp[0][j] = j;
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      const sub = dp[i - 1][j - 1] + (user[i - 1].key === ref[j - 1].key ? 0 : 1);
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, sub);
+    }
+  }
+  const ops = [];
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    if (
+      i > 0 &&
+      j > 0 &&
+      user[i - 1].key === ref[j - 1].key &&
+      dp[i][j] === dp[i - 1][j - 1]
+    ) {
+      ops.push({ type: 'same', text: ref[j - 1].display });
+      i -= 1;
+      j -= 1;
+    } else if (i > 0 && j > 0 && dp[i][j] === dp[i - 1][j - 1] + 1) {
+      ops.push({ type: 'miss', text: ref[j - 1].display });
+      ops.push({ type: 'extra', text: user[i - 1].display });
+      i -= 1;
+      j -= 1;
+    } else if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) {
+      ops.push({ type: 'extra', text: user[i - 1].display });
+      i -= 1;
+    } else {
+      ops.push({ type: 'miss', text: ref[j - 1].display });
+      j -= 1;
+    }
+  }
+  ops.reverse();
+  return ops;
+}
+
+function editDistance(user, ref) {
+  const n = user.length;
+  const m = ref.length;
+  const row = new Uint16Array(m + 1);
+  for (let j = 0; j <= m; j += 1) row[j] = j;
+  for (let i = 1; i <= n; i += 1) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= m; j += 1) {
+      const saved = row[j];
+      const sub = prev + (user[i - 1] === ref[j - 1] ? 0 : 1);
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, sub);
+      prev = saved;
+    }
+  }
+  return row[m];
+}
+
+export function closestReference(item, userText) {
+  const candidates = referenceStrings(item);
+  if (!candidates.length) return '';
+  const user = keyTokens(userText);
+  let best = candidates[0];
+  let bestDist = Infinity;
+  for (const candidate of candidates) {
+    const dist = editDistance(user, keyTokens(candidate));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+/** 和参考答案词级对照。大小写、标点、已登记的缩写不算差异。完全相同则返回 null。 */
+export function buildWordDiff(userText, refText) {
+  const user = diffTokens(userText);
+  const ref = diffTokens(refText);
+  if (user.map((token) => token.key).join(' ') === ref.map((token) => token.key).join(' ')) return null;
+  const ops = alignWords(user, ref);
+  return ops.length ? ops : null;
+}
+
+export function renderDiffHTML(diff, escapeHTML) {
+  if (!diff?.length) return '';
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (value) => String(value ?? '');
+  const body = diff
+    .map((part) => {
+      const text = esc(part.text);
+      if (part.type === 'miss') return `<span class="drill-diff-miss">${text}</span>`;
+      if (part.type === 'extra') return `<del class="drill-diff-extra">${text}</del>`;
+      return text;
+    })
+    .join(' ');
+  return `<p class="drill-diff">参考：${body}</p>`;
+}
+
+/**
+ * 整句匹配（原有规则）或考点 check 都算对。拼写题只走整句匹配。
+ * exact：规范化之后和某一条参考答案词序相同。
+ */
+export function gradeAnswer(item, userText) {
+  const full = drillAnswerMatches(item, userText);
+  const byCheck = !full && passesCheck(item, userText);
+  const correct = Boolean(full || byCheck);
+  const closest = closestReference(item, userText);
+  const diff = buildWordDiff(userText, closest);
+  return {
+    correct,
+    exact: Boolean(correct && !diff),
+    full: Boolean(full),
+    diff,
+    closest,
+  };
+}
+
+export function localDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function dateKeyFromISO(iso, fallback = new Date()) {
+  if (!iso) return localDateKey(fallback);
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso).slice(0, 10);
+  return localDateKey(date);
+}
+
+export function daysBetween(fromKey, toKey) {
+  if (!fromKey || !toKey) return null;
+  const from = Date.parse(`${fromKey}T00:00:00Z`);
+  const to = Date.parse(`${toKey}T00:00:00Z`);
+  if (Number.isNaN(from) || Number.isNaN(to)) return null;
+  return Math.round((to - from) / 86400000);
+}
+
+function emptyStat() {
+  return { attempts: 0, wrong: 0, streak: 0, lastSeen: null, lastWrong: null };
+}
+
+function applyAttempt(stat, attempt, seen) {
+  stat.attempts += 1;
+  if (attempt.correct) {
+    stat.streak += 1;
+  } else {
+    stat.wrong += 1;
+    stat.streak = 0;
+    stat.lastWrong = seen;
+  }
+  stat.lastSeen = seen;
+}
+
+function drillEntryKey(entry) {
+  const parts = (entry?.items || []).map(
+    (item) =>
+      `${item?.id || ''}:${item?.correct ? 1 : 0}:${item?.skipped ? 1 : 0}:${item?.exact ? 1 : 0}:${item?.userAnswer || ''}`
+  );
+  return `${entry?.at || ''}|${entry?.taskNumber ?? ''}|${parts.join(',')}`;
+}
+
+function applyDrillEntry(items, entry) {
+  const seen = dateKeyFromISO(entry?.at);
+  for (const item of entry?.items || []) {
+    if (!item?.id || item.skipped) continue;
+    const stat = items[item.id] || emptyStat();
+    applyAttempt(stat, item, seen);
+    items[item.id] = stat;
+  }
+}
+
+export function flattenDrillLog(log) {
+  const out = [];
+  for (const entry of log || []) {
+    for (const item of entry?.items || []) {
+      out.push({
+        id: item?.id,
+        category: item?.category || '',
+        correct: Boolean(item?.correct),
+        exact: Boolean(item?.exact),
+        skipped: Boolean(item?.skipped),
+        at: entry?.at || null,
+      });
+    }
+  }
+  return out;
+}
+
+export function foldItemStats(attempts) {
+  const items = {};
+  for (const attempt of attempts || []) {
+    if (!attempt?.id || attempt.skipped) continue;
+    const stat = items[attempt.id] || emptyStat();
+    applyAttempt(stat, attempt, dateKeyFromISO(attempt.at));
+    items[attempt.id] = stat;
+  }
+  return items;
+}
+
+/**
+ * 从 logDrill 的历史回填，并只折叠还没记过的新记录，避免重复累计。
+ * stored 形状：{ items: { [id]: stat }, foldedKeys: string[] }
+ */
+export function syncItemStats(log, stored) {
+  const valid =
+    stored &&
+    Array.isArray(stored.foldedKeys) &&
+    stored.items &&
+    typeof stored.items === 'object' &&
+    !Array.isArray(stored.items);
+  const items = {};
+  const folded = new Set();
+  if (valid) {
+    for (const [id, stat] of Object.entries(stored.items)) {
+      if (!stat || typeof stat !== 'object') continue;
+      items[id] = {
+        attempts: Number(stat.attempts) || 0,
+        wrong: Number(stat.wrong) || 0,
+        streak: Number(stat.streak) || 0,
+        lastSeen: stat.lastSeen || null,
+        lastWrong: stat.lastWrong || null,
+      };
+    }
+    for (const key of stored.foldedKeys) folded.add(key);
+  }
+  let changed = !valid;
+  for (const entry of Array.isArray(log) ? log : []) {
+    const key = drillEntryKey(entry);
+    if (folded.has(key)) continue;
+    applyDrillEntry(items, entry);
+    folded.add(key);
+    changed = true;
+  }
+  const live = new Set((Array.isArray(log) ? log : []).map((entry) => drillEntryKey(entry)));
+  const foldedKeys = [...folded].filter((key) => live.has(key));
+  if (foldedKeys.length !== folded.size) changed = true;
+  return { stats: items, stored: { items, foldedKeys }, changed };
+}
+
+export function categoryErrorRates(attempts, windowSize = CATEGORY_WINDOW) {
+  const buckets = new Map();
+  for (const attempt of attempts || []) {
+    if (!attempt || attempt.skipped || !attempt.category) continue;
+    if (!buckets.has(attempt.category)) buckets.set(attempt.category, []);
+    buckets.get(attempt.category).push(attempt);
+  }
+  const rates = {};
+  for (const [category, list] of buckets) {
+    const recent = list.slice(-windowSize);
+    const wrong = recent.filter((attempt) => !attempt.correct).length;
+    rates[category] = {
+      attempts: recent.length,
+      wrong,
+      rate: recent.length ? wrong / recent.length : 0,
+    };
+  }
+  return rates;
+}
+
+/** 未做题中等权重；错后 1–2 天（以及更久没复习的）最高；连对 3 次且未满两周为 0。 */
+export function itemBaseWeight(stat, today) {
+  if (!stat || !stat.attempts) return NEVER_SEEN_WEIGHT;
+  const seenGap = stat.lastSeen ? daysBetween(stat.lastSeen, today) : 99;
+  if (stat.streak >= MASTERED_STREAK) {
+    return seenGap != null && seenGap >= MASTERED_GAP_DAYS ? MASTERED_REVIEW_WEIGHT : 0;
+  }
+  if (stat.lastWrong && stat.streak === 0) {
+    const wrongGap = daysBetween(stat.lastWrong, today);
+    if (wrongGap >= 1 && wrongGap <= 2) return DUE_WINDOW_WEIGHT;
+    if (wrongGap > 2) return OVERDUE_WEIGHT;
+    return SAME_DAY_MISS_WEIGHT;
+  }
+  return LEARNING_WEIGHT;
+}
+
+export function isDue(stat, today) {
+  if (!stat || !stat.lastWrong || stat.streak > 0) return false;
+  const gap = daysBetween(stat.lastWrong, today);
+  return gap != null && gap >= 1;
+}
+
+function weightedPick(items, weightOf, rng) {
+  let total = 0;
+  const weights = items.map((item) => {
+    const weight = Math.max(0, Number(weightOf(item)) || 0);
+    total += weight;
+    return weight;
+  });
+  if (!(total > 0)) return null;
+  let cursor = rng() * total;
+  for (let i = 0; i < items.length; i += 1) {
+    cursor -= weights[i];
+    if (cursor < 0) return items[i];
+  }
+  return items[items.length - 1];
+}
+
+function shuffle(list, rng) {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function bestInCategory(items, stats, today, rng) {
+  const available = items.filter((item) => item?.id);
+  if (!available.length) return null;
+  const tierOf = (item) => {
+    const stat = stats[item.id];
+    if (isDue(stat, today)) return 3;
+    if (stat && stat.streak === 0 && stat.lastWrong && daysBetween(stat.lastWrong, today) === 0) return 0;
+    if (itemBaseWeight(stat, today) <= 0) return 1;
+    return 2;
+  };
+  const bestTier = Math.max(...available.map(tierOf));
+  const pool = available.filter((item) => tierOf(item) === bestTier);
+  return weightedPick(pool, (item) => {
+    const weight = itemBaseWeight(stats[item.id], today);
+    return weight > 0 ? weight : 0.01;
+  }, rng);
+}
+
+function formatFocusLine(queue, rates, stats, today) {
+  const seen = new Set();
+  const weak = [];
+  for (const item of queue) {
+    const category = item.category || '';
+    if (!category || seen.has(category)) continue;
+    seen.add(category);
+    const info = rates[category];
+    if (info && info.attempts > 0 && info.wrong > 0) {
+      weak.push({ name: category, rate: info.rate });
+    }
+  }
+  weak.sort((a, b) => b.rate - a.rate);
+  if (weak.length) {
+    const parts = weak.slice(0, 4).map((category) => `${category.name}（错误率 ${Math.round(category.rate * 100)}%）`);
+    return `本次重点：${parts.join('、')}`;
+  }
+  if (queue.some((item) => isDue(stats[item.id], today))) return '本次重点：到期复习';
+  return '本次重点：新题';
+}
+
+/**
+ * 仍然 12 题。生词本拼写最多占 3 题（优先到期和还没掌握的）。
+ * 近期有错的类别至少一题；错误率越高，剩余名额越多（权重 1 + 3×错误率）。
+ * 错后满 1 天的题优先。连对 ≥ 3 且不满两周的题不占名额。同一题不重复。
+ */
+export function buildAdaptiveQueue({
+  vocabItems = [],
+  bank = [],
+  stats = {},
+  attempts = [],
+  today = localDateKey(),
+  target = 12,
+  vocabSlots = 3,
+  rng = Math.random,
+} = {}) {
+  const safeRng = typeof rng === 'function' ? rng : Math.random;
+  const picked = [];
+  const used = new Set();
+  const take = (item) => {
+    if (!item?.id || used.has(item.id) || picked.length >= target) return false;
+    picked.push(item);
+    used.add(item.id);
+    return true;
+  };
+
+  const vocabPool = (vocabItems || []).filter((item) => item?.id && item.retired !== true);
+  const vocabDue = vocabPool
+    .filter((item) => isDue(stats[item.id], today))
+    .sort((a, b) => itemBaseWeight(stats[b.id], today) - itemBaseWeight(stats[a.id], today));
+  for (const item of vocabDue) {
+    if (picked.length >= vocabSlots) break;
+    take(item);
+  }
+  let vocabGuard = 0;
+  while (picked.length < Math.min(vocabSlots, vocabPool.length) && vocabGuard < vocabPool.length + 2) {
+    vocabGuard += 1;
+    const rest = vocabPool.filter((item) => !used.has(item.id) && itemBaseWeight(stats[item.id], today) > 0);
+    if (!rest.length) break;
+    const item = weightedPick(rest, (candidate) => itemBaseWeight(stats[candidate.id], today), safeRng);
+    if (!item) break;
+    take(item);
+  }
+
+  const active = (bank || []).filter((item) => item?.id && item.retired !== true && !used.has(item.id));
+  const rates = categoryErrorRates(attempts, CATEGORY_WINDOW);
+  const byCat = new Map();
+  for (const item of active) {
+    const category = item.category || '其他';
+    if (!byCat.has(category)) byCat.set(category, []);
+    byCat.get(category).push(item);
+  }
+  const weak = [...byCat.keys()]
+    .filter((category) => (rates[category]?.wrong || 0) > 0)
+    .sort(
+      (a, b) =>
+        (rates[b].rate - rates[a].rate) ||
+        (rates[b].wrong - rates[a].wrong) ||
+        a.localeCompare(b)
+    );
+  for (const category of weak) {
+    if (picked.length >= target) break;
+    const pool = (byCat.get(category) || []).filter((item) => !used.has(item.id));
+    take(bestInCategory(pool, stats, today, safeRng));
+  }
+
+  const due = active
+    .filter((item) => !used.has(item.id) && isDue(stats[item.id], today))
+    .sort((a, b) => {
+      const rate = (rates[b.category]?.rate || 0) - (rates[a.category]?.rate || 0);
+      if (rate) return rate;
+      const gapA = daysBetween(stats[a.id]?.lastWrong, today) || 0;
+      const gapB = daysBetween(stats[b.id]?.lastWrong, today) || 0;
+      return gapB - gapA;
+    });
+  for (const item of due) {
+    if (picked.length >= target) break;
+    take(item);
+  }
+
+  const fillWeight = (item) => {
+    const base = itemBaseWeight(stats[item.id], today);
+    if (base <= 0) return 0;
+    const rate = rates[item.category]?.rate || 0;
+    return base * (1 + 3 * rate);
+  };
+  let fillGuard = 0;
+  while (picked.length < target && fillGuard < target + active.length + 2) {
+    fillGuard += 1;
+    let rest = active.filter((item) => !used.has(item.id) && fillWeight(item) > 0);
+    let weightOf = fillWeight;
+    if (!rest.length) {
+      rest = active.filter((item) => !used.has(item.id));
+      weightOf = () => 1;
+    }
+    if (!rest.length) break;
+    const item = weightedPick(rest, weightOf, safeRng);
+    if (!item) break;
+    take(item);
+  }
+
+  const queue = shuffle(picked, safeRng).slice(0, target);
+  return {
+    queue,
+    focusLine: formatFocusLine(queue, rates, stats, today),
+  };
+}
