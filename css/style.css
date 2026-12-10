@@ -4021,6 +4021,44 @@ summary:focus-visible {
   line-height: 1.6;
 }
 
+.drill-focus,
+.drill-diff-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.drill-diff {
+  margin: 8px 0 0;
+  font-size: 0.92rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.drill-diff-miss {
+  color: #c0392b;
+  font-weight: 700;
+  background: rgba(224, 78, 57, 0.14);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.drill-diff-extra {
+  color: #c47b72;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+body.dark-theme .drill-diff-miss {
+  color: #ff8f80;
+  background: rgba(255, 107, 74, 0.16);
+}
+
+body.dark-theme .drill-diff-extra {
+  color: #e0a097;
+}
+
 @media (max-width: 768px) {
   .task-item {
     grid-template-columns: 40px 1fr;
