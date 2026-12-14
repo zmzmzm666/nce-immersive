@@ -172,3 +172,34 @@ create policy "ai_summaries_update_own" on public.ai_summaries
 drop policy if exists "ai_summaries_delete_own" on public.ai_summaries;
 create policy "ai_summaries_delete_own" on public.ai_summaries
   for delete using (auth.uid() = user_id);
+
+-- ============================================================
+-- 5) user_state：登录用户的一次任务 / 弱项训练进度（每用户一行 JSON）
+-- 已有库只需把本段贴进 SQL Editor 执行（幂等），不必重跑整份文件。
+-- 未执行前站点仍只用浏览器 localStorage，不会报错，也不会清掉本机进度。
+-- ============================================================
+create table if not exists public.user_state (
+  user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  payload jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.user_state enable row level security;
+
+drop policy if exists "user_state_select_own" on public.user_state;
+create policy "user_state_select_own" on public.user_state
+  for select using (auth.uid() = user_id);
+
+drop policy if exists "user_state_insert_own" on public.user_state;
+create policy "user_state_insert_own" on public.user_state
+  for insert with check (auth.uid() = user_id);
+
+drop policy if exists "user_state_update_own" on public.user_state;
+create policy "user_state_update_own" on public.user_state
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "user_state_delete_own" on public.user_state;
+create policy "user_state_delete_own" on public.user_state
+  for delete using (auth.uid() = user_id);
+
+grant select, insert, update, delete on public.user_state to authenticated;

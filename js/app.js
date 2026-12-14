@@ -112,19 +112,40 @@ export class App {
   // 认证与主界面
   // =========================================================================
 
-  enterApp(user, mode) {
-    this.authManager.hide();
-    this.appEl.classList.remove('hidden');
-
+  async enterApp(user, mode) {
     this.userNameEl.textContent = user.username || '用户';
     this.userEmailEl.textContent = user.email || '';
     this.userModeBadge.textContent = mode === 'supabase' ? 'Supabase 云端' : '本地体验';
     this.userModeBadge.classList.toggle('supabase', mode === 'supabase');
 
     this.ensureReadingSystem();
+    this.taskStore.bindAutoSync({
+      onChange: () => this.refreshTaskSurfaces(),
+    });
+    const syncPromise = this.taskStore.sync().catch((error) => {
+      console.error('同步一次任务失败', error);
+    });
+    let syncTimeout;
+    const syncTimeoutPromise = new Promise((resolve) => {
+      syncTimeout = setTimeout(resolve, 4000);
+    });
+    await Promise.race([syncPromise, syncTimeoutPromise]);
+    clearTimeout(syncTimeout);
+
+    this.authManager.hide();
+    this.appEl.classList.remove('hidden');
     this.switchView('home');
     this.vocabManager.refresh();
     this.translationManager.refresh();
+  }
+
+  /** 别的设备改过进度时，刷新正在看的任务清单和课文上的完成状态 */
+  refreshTaskSurfaces() {
+    if (this.currentView === 'home') this.dailyDrillManager?.renderHome();
+    this.updateTaskBadge();
+    if (this.lessonContext === 'read' && this.readingCheckStage !== 'questions') {
+      this.renderReadingCheck();
+    }
   }
 
   ensureReadingSystem() {

@@ -71,7 +71,6 @@ export class DailyDrillManager {
   init() {
     const backBtn = document.getElementById('dailyDrillBackBtn');
     backBtn?.addEventListener('click', () => this.switchView('home'));
-    this.renderHome();
   }
 
   // =========================================================================
@@ -219,6 +218,7 @@ export class DailyDrillManager {
   persistDrillStats() {
     const synced = syncItemStats(this.readDrillLog(), readJSON(ITEM_STATS_KEY, null));
     writeJSON(ITEM_STATS_KEY, synced.stored);
+    if (synced.changed) this.taskStore?.scheduleSync?.();
     return synced;
   }
 
