@@ -198,7 +198,7 @@ export class TranslationManager {
       btn.addEventListener('click', () => {
         const id = btn.dataset.id;
         if (btn.dataset.action === 'detail') this.showDetail(id);
-        if (btn.dataset.action === 'feedback') this.runAIFeedback(id, btn);
+        if (btn.dataset.action === 'feedback') this.runAIFeedback(id, btn, { openWhenDone: true });
         if (btn.dataset.action === 'delete') this.deleteItem(id);
       });
     });
@@ -523,7 +523,8 @@ export class TranslationManager {
     return html || `<p class="placeholder">批改结果为空</p>`;
   }
 
-  async runAIFeedback(id, btn) {
+  async runAIFeedback(id, btn, options = {}) {
+    const { onProgress, openWhenDone = false } = options;
     const item = this.findItem(id);
     if (!item) {
       this.toast('未找到该记录', 'error');
@@ -532,6 +533,7 @@ export class TranslationManager {
 
     if (!hasApiKey()) {
       this.toast('请先在设置中配置API Key', 'error');
+      this.onNeedApiKey?.();
       return;
     }
 
@@ -560,15 +562,26 @@ export class TranslationManager {
         for (let i = 0; i < sentences.length; i += CHUNK_SIZE) {
           chunks.push(sentences.slice(i, i + CHUNK_SIZE));
         }
-        const settled = await Promise.allSettled(
-          chunks.map((chunk, chunkIndex) => {
+        let finished = 0;
+        onProgress?.({ done: 0, total: chunks.length });
+        const settled = await Promise.all(
+          chunks.map(async (chunk, chunkIndex) => {
             const base = chunkIndex * CHUNK_SIZE;
-            return generateCorrection({
-              chinese: chunk.map((s) => s.chinese),
-              userEnglish: chunk.map((s) => s.userEnglish),
-              standardEnglish: chunk.map((s) => s.standardEnglish),
-              indices: chunk.map((s, j) => toOriginalIndex(s, base + j + 1)),
-            });
+            try {
+              const value = await generateCorrection({
+                chinese: chunk.map((s) => s.chinese),
+                userEnglish: chunk.map((s) => s.userEnglish),
+                standardEnglish: chunk.map((s) => s.standardEnglish),
+                indices: chunk.map((s, j) => toOriginalIndex(s, base + j + 1)),
+              });
+              finished += 1;
+              onProgress?.({ done: finished, total: chunks.length });
+              return { status: 'fulfilled', value };
+            } catch (reason) {
+              finished += 1;
+              onProgress?.({ done: finished, total: chunks.length });
+              return { status: 'rejected', reason };
+            }
           })
         );
         for (const result of settled) {
@@ -576,6 +589,7 @@ export class TranslationManager {
           else throw result.reason;
         }
       } else {
+        onProgress?.({ done: 0, total: 1 });
         results.push(
           await generateCorrection({
             chinese: sentences.map((s) => s.chinese),
@@ -584,6 +598,7 @@ export class TranslationManager {
             indices: sentences.map((s, i) => toOriginalIndex(s, i + 1)),
           })
         );
+        onProgress?.({ done: 1, total: 1 });
       }
 
       const merged = mergeCorrectionChunks(results);
@@ -639,7 +654,10 @@ export class TranslationManager {
       }
 
       this.renderList();
-      if (this.currentDetailId === id) {
+      if (openWhenDone) {
+        this.showDetail(updated.id || id);
+        this.renderAIFeedback(feedback);
+      } else if (this.currentDetailId === id) {
         this.renderAIFeedback(feedback);
       }
     } catch (error) {

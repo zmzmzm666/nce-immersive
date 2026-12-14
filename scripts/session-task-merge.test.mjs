@@ -391,8 +391,11 @@ const comprehension = {
   });
   const remote = blankRemote({ user: null });
   const store = new SessionTaskStore({ dataService: remoteService(remote), storage });
+  const statuses = [];
+  store.onStatus = (info) => statuses.push(info.status);
   const result = await store.sync();
   assert(result.reason === 'local', '未登录时保持本地行为');
+  assert(statuses.includes('local'), '未登录时同步状态是仅本机');
   assert(remote.loads === 0, '未登录时不请求远端');
   assert(JSON.parse(storage.getItem(CURRENT_KEY)).readDone === true, '未登录时本地数据还在');
 }

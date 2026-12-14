@@ -14,8 +14,16 @@ import { DailyDrillManager } from './dailyDrill.js';
 import {
   SessionTaskStore,
   COMPREHENSION_QUESTIONS,
+  lessonIdOf,
   lessonNumberFromId,
 } from './sessionTask.js';
+import {
+  READ_DRAFT_PREFIX,
+  clearDraft,
+  draftStorageKey,
+  readDraft,
+  writeDraft,
+} from './draftStore.js';
 import { ReadingSystem } from './ReadingSystem.js';
 import { lookupWord } from './dictionary.js';
 import { createSpeakerButton } from './pronunciation.js';
@@ -66,6 +74,7 @@ export class App {
       confirm: (message) => this.confirmDialog(message),
       onVocabularyChanged: () => this.vocabManager.refresh(),
     });
+    this.translationManager.onNeedApiKey = () => this.openApiKeySettings();
     this.settingsManager = new SettingsManager({
       toast: (message, type) => this.toast(message, type),
     });
@@ -79,7 +88,11 @@ export class App {
       switchView: (view) => this.switchView(view),
       taskStore: this.taskStore,
       onOpenTaskLesson: (kind) => this.openTaskLesson(kind),
+      onExportWeekly: () => this.settingsManager.exportLastWeek(),
     });
+    this._readDraftTimer = null;
+    this._toldLocalOnly = false;
+    this.lastSavedTranslation = null;
 
     this.authManager = new AuthManager({
       onAuthenticated: (user, mode) => this.enterApp(user, mode),
@@ -96,6 +109,12 @@ export class App {
     this.bindWordPopupEvents();
     this.bindBackTranslateSave();
     this.bindConfirmModal();
+    window.addEventListener('beforeunload', (event) => {
+      if (this.readingSystem?.hasUnsavedBackTranslation?.()) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
 
     const { user, mode, recovery } = await dataService.init();
     if (user && recovery) {
@@ -119,6 +138,7 @@ export class App {
     this.userModeBadge.classList.toggle('supabase', mode === 'supabase');
 
     this.ensureReadingSystem();
+    this.taskStore.onStatus = (info) => this.renderSyncStatus(info);
     this.taskStore.bindAutoSync({
       onChange: () => this.refreshTaskSurfaces(),
     });
@@ -156,7 +176,11 @@ export class App {
       this.updateLessonToolbar();
       this.renderReadingCheck();
     };
-    this.readingSystem.onBackTranslationModeChange = () => {};
+    this.readingSystem.onBackTranslationModeChange = (active) => {
+      if (active) this.resetGradeOffer();
+    };
+    this.readingSystem.onSaveBackTranslation = () => this.saveBackTranslation();
+    this.readingSystem.onConfirmLeaveBackTranslation = () => this.confirmDiscardBackTranslation();
   }
 
   async logout() {
@@ -181,27 +205,36 @@ export class App {
     document.getElementById('libraryNavBtn')?.addEventListener('click', () => {
       this.openLibrary();
     });
-    document.getElementById('homeLibraryBtn')?.addEventListener('click', () => {
-      this.openLibrary();
-    });
     document.getElementById('libraryHomeBtn')?.addEventListener('click', () => {
       this.goHome();
     });
-    document.getElementById('homeVocabBtn')?.addEventListener('click', () => {
-      this.switchView('vocab');
-    });
-    document.getElementById('homeTranslationsBtn')?.addEventListener('click', () => {
-      this.switchView('translations');
-    });
-
     document.getElementById('vocabNavBtn').addEventListener('click', () => {
-      this.switchView('vocab');
+      this.openModule('vocab');
     });
     document.getElementById('translationsNavBtn').addEventListener('click', () => {
-      this.switchView('translations');
+      this.openModule('translations');
     });
     document.getElementById('settingsNavBtn').addEventListener('click', () => {
-      this.switchView('settings');
+      this.openModule('settings');
+    });
+    document.getElementById('navMenuBtn')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const menu = document.getElementById('siteMenu');
+      const open = menu?.classList.toggle('open');
+      document.getElementById('navMenuBtn')?.setAttribute('aria-expanded', String(Boolean(open)));
+    });
+    document.getElementById('syncStatusBtn')?.addEventListener('click', () => {
+      const status = this.taskStore.lastStatus;
+      if (status === 'error' || status === 'unavailable') {
+        this.taskStore.retrySync();
+      }
+    });
+    document.addEventListener('click', (event) => {
+      const menu = document.getElementById('siteMenu');
+      const button = document.getElementById('navMenuBtn');
+      if (!menu || !button) return;
+      if (menu.contains(event.target) || button.contains(event.target)) return;
+      this.closeSiteMenu();
     });
 
     this.userMenuBtn.addEventListener('click', (event) => {
@@ -237,24 +270,74 @@ export class App {
       this.updateLessonToolbar();
     }
     if (view === 'home') this.dailyDrillManager?.renderHome();
+    this.updateNavCurrent();
   }
 
-  goHome() {
+  closeSiteMenu() {
+    document.getElementById('siteMenu')?.classList.remove('open');
+    document.getElementById('navMenuBtn')?.setAttribute('aria-expanded', 'false');
+  }
+
+  updateNavCurrent() {
+    let currentId = 'homeNavBtn';
+    if (this.currentView === 'player' && !this.lessonContext) currentId = 'libraryNavBtn';
+    else if (this.currentView === 'vocab' || this.currentView === 'quiz') currentId = 'vocabNavBtn';
+    else if (this.currentView === 'translations' || this.currentView === 'translationDetail') {
+      currentId = 'translationsNavBtn';
+    } else if (this.currentView === 'settings') currentId = 'settingsNavBtn';
+    document.querySelectorAll('.header-nav-btn').forEach((button) => {
+      const on = button.id === currentId;
+      button.classList.toggle('is-current', on);
+      if (on) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+  }
+
+  async confirmDiscardBackTranslation() {
+    const rs = this.readingSystem;
+    if (!rs?.hasUnsavedBackTranslation?.()) return true;
+    return this.confirmDialog(
+      '这些句子还没点「完成回译」。草稿会留在这台浏览器，下次可以接着写。',
+      { title: '回译还没保存', okText: '离开', cancelText: '继续写' }
+    );
+  }
+
+  async openModule(view) {
+    if (!(await this.confirmDiscardBackTranslation())) return;
+    this.readingSystem?.flushBackTranslationDraft?.();
     this.leaveLessonContext();
+    this.closeSiteMenu();
+    this.switchView(view);
+  }
+
+  async goHome() {
+    if (!(await this.confirmDiscardBackTranslation())) return;
+    this.readingSystem?.flushBackTranslationDraft?.();
+    this.leaveLessonContext();
+    this.closeSiteMenu();
     this.switchView('home');
   }
 
   /** 自选课文：原来的课程列表 + 课文页，不带任务流程 */
-  openLibrary() {
+  async openLibrary() {
+    if (!(await this.confirmDiscardBackTranslation())) return;
+    this.readingSystem?.flushBackTranslationDraft?.();
     this.leaveLessonContext();
+    this.closeSiteMenu();
     this.switchView('player');
   }
 
   leaveLessonContext() {
-    if (!this.lessonContext) return;
+    if (!this.lessonContext && !this.readingSystem?.state.backTranslationMode) {
+      this.readingSystem?.setReadingTranslationLocked?.(false);
+      this.readingSystem?.setBackTranslateEntryHidden?.(false);
+      return;
+    }
     this.lessonContext = null;
     this.readingCheckStage = 'idle';
     const rs = this.readingSystem;
+    rs?.setReadingTranslationLocked?.(false);
+    rs?.setBackTranslateEntryHidden?.(false);
     if (rs?.state.backTranslationMode) rs.exitBackTranslation();
     rs?.restoreTranslationPreference?.();
     this.renderReadingCheck();
@@ -285,6 +368,10 @@ export class App {
       await rs.applyBookChange(task.bookKey);
     }
     const index = lessonNumber - 1;
+    if (!rs.state.units.length) {
+      this.toast('这篇课文暂时打不开，请点「重试」。', 'error');
+      return;
+    }
     if (index < 0 || index >= rs.state.units.length) {
       this.toast(`找不到新概念二第 ${lessonNumber} 课`, 'error');
       return;
@@ -292,11 +379,14 @@ export class App {
     await rs.loadUnitByIndex(index, { shouldScrollUnitIntoView: true });
 
     if (kind === 'read') {
-      // 已做过理解题：直接双语回看；否则只显示英文原文
       const done = task.readDone && task.comprehension;
       rs.setTranslationMode(done ? 'show' : 'english', { persist: false });
       this.readingCheckStage = done ? 'done' : 'idle';
+      rs.setReadingTranslationLocked(!done);
+      rs.setBackTranslateEntryHidden(true);
     } else {
+      rs.setReadingTranslationLocked(false);
+      rs.setBackTranslateEntryHidden(true);
       rs.enterBackTranslation();
     }
     this.updateLessonToolbar();
@@ -356,32 +446,46 @@ export class App {
     }
 
     if (this.readingCheckStage === 'questions') {
+      const draft = readDraft(localStorage, this.comprehensionDraftKey(task));
+      const savedAnswers = draft?.answers && typeof draft.answers === 'object' ? draft.answers : {};
       panel.innerHTML = `
         <h3>阅读理解 · 第 ${task.readLesson} 课</h3>
-        <div class="reading-check-actions">
-          <button type="button" class="primary-btn" id="readingCheckDoneBtn">完成</button>
-        </div>
         <div class="reading-check-questions">
           ${COMPREHENSION_QUESTIONS.map(
             (q, i) => `
             <label class="reading-check-question">
               <span>${i + 1}. ${escapeHTMLLocal(q.prompt)}</span>
-              <textarea rows="2" data-question-id="${q.id}" placeholder="写下你的回答..."></textarea>
+              <textarea rows="3" data-question-id="${q.id}" placeholder="写下你的回答...">${escapeHTMLLocal(savedAnswers[q.id] || '')}</textarea>
             </label>`
           ).join('')}
+        </div>
+        <div class="reading-check-actions">
+          <button type="button" class="primary-btn" id="readingCheckDoneBtn">完成</button>
         </div>`;
+      panel.querySelectorAll('textarea[data-question-id]').forEach((input) => {
+        input.addEventListener('input', () => this.scheduleComprehensionDraft(task, panel));
+      });
       panel.querySelector('#readingCheckDoneBtn')?.addEventListener('click', () => {
         const answers = COMPREHENSION_QUESTIONS.map((q) => ({
           id: q.id,
           prompt: q.prompt,
           answer: panel.querySelector(`textarea[data-question-id="${q.id}"]`)?.value.trim() || '',
         }));
+        if (!answers[0]?.answer) {
+          this.toast('先写下第一题的回答', 'error');
+          panel.querySelector('textarea[data-question-id="main"]')?.focus();
+          return;
+        }
+        clearTimeout(this._readDraftTimer);
+        clearDraft(localStorage, this.comprehensionDraftKey(task));
         this.taskStore.saveComprehension(task.readLesson, answers);
         this.readingCheckStage = 'done';
+        rs.setReadingTranslationLocked(false);
         rs.setTranslationMode('show', { persist: false });
         this.renderReadingCheck();
-        this.toast('✅ 已保存理解题答案，已切换成双语，可以回看');
+        this.toast('已保存理解题答案，已切换成双语，可以回看');
       });
+      panel.querySelector('textarea[data-question-id="main"]')?.focus();
       return;
     }
 
@@ -425,21 +529,127 @@ export class App {
     }
   }
 
-  bindBackTranslateSave() {
-    this.saveBackTranslateBtn.addEventListener('click', async () => {
-      const rs = this.readingSystem;
-      if (!rs?.state.backTranslationMode) return;
-      const meta = rs.getCurrentLessonMeta();
-      const sentences = rs.getBackTranslationSentences();
-      const saved = await this.translationManager.saveExercise(meta, sentences);
-      if (saved) {
-        this.taskStore.noteTranslationSaved(meta.lessonId);
-        rs.exitBackTranslation();
-        if (this.lessonContext === 'translate') {
-          this.goHome();
-        }
+  comprehensionDraftKey(task) {
+    return draftStorageKey(READ_DRAFT_PREFIX, lessonIdOf(task.readLesson, task.bookKey));
+  }
+
+  scheduleComprehensionDraft(task, panel) {
+    clearTimeout(this._readDraftTimer);
+    this._readDraftTimer = setTimeout(() => {
+      const answers = {};
+      panel.querySelectorAll('textarea[data-question-id]').forEach((input) => {
+        answers[input.dataset.questionId] = input.value;
+      });
+      const key = this.comprehensionDraftKey(task);
+      if (Object.values(answers).some((value) => String(value).trim())) {
+        writeDraft(localStorage, key, { answers });
+      } else {
+        clearDraft(localStorage, key);
       }
+    }, 400);
+  }
+
+  bindBackTranslateSave() {
+    this.saveBackTranslateBtn.addEventListener('click', () => this.saveBackTranslation());
+    document.getElementById('gradeBackTranslateBtn')?.addEventListener('click', () => {
+      this.gradeSavedTranslation();
     });
+  }
+
+  resetGradeOffer() {
+    const gradeBtn = document.getElementById('gradeBackTranslateBtn');
+    const progress = document.getElementById('gradeProgress');
+    gradeBtn?.classList.add('hidden');
+    if (progress) {
+      progress.hidden = true;
+      progress.textContent = '';
+    }
+    if (this.saveBackTranslateBtn) this.saveBackTranslateBtn.textContent = '完成回译';
+  }
+
+  async saveBackTranslation() {
+    const rs = this.readingSystem;
+    if (!rs?.state.backTranslationMode) return;
+    rs.flushBackTranslationDraft();
+    const meta = rs.getCurrentLessonMeta();
+    const sentences = rs.getBackTranslationSentences();
+    const empty = sentences.filter((sentence) => !String(sentence.userEnglish || '').trim()).length;
+    const filled = sentences.length - empty;
+    if (!filled) {
+      this.toast('请至少填写一句回译内容', 'error');
+      return;
+    }
+    if (empty > 0) {
+      const ok = await this.confirmDialog(
+        `还有 ${empty} 句没写。仍然保存吗？`,
+        { title: '还有空句', okText: '仍然保存', cancelText: '回去补写' }
+      );
+      if (!ok) return;
+    }
+    const saved = await this.translationManager.saveExercise(meta, sentences);
+    if (!saved) return;
+    this.taskStore.noteTranslationSaved(meta.lessonId);
+    rs.markBackTranslationSaved();
+    this.lastSavedTranslation = saved;
+    document.getElementById('gradeBackTranslateBtn')?.classList.remove('hidden');
+    if (this.saveBackTranslateBtn) this.saveBackTranslateBtn.textContent = '再次保存';
+  }
+
+  async gradeSavedTranslation() {
+    const id = this.lastSavedTranslation?.id;
+    if (!id) {
+      this.toast('请先保存回译', 'error');
+      return;
+    }
+    const progress = document.getElementById('gradeProgress');
+    await this.translationManager.runAIFeedback(id, document.getElementById('gradeBackTranslateBtn'), {
+      openWhenDone: true,
+      onProgress: ({ done, total }) => {
+        if (!progress) return;
+        progress.hidden = false;
+        progress.textContent = `正在批改 ${done} / ${total} 段…`;
+      },
+    });
+    if (progress) progress.hidden = true;
+  }
+
+  openApiKeySettings() {
+    this.switchView('settings');
+    requestAnimationFrame(() => {
+      const input = document.getElementById('apiKeyInput');
+      input?.focus();
+      input?.scrollIntoView({ block: 'center' });
+    });
+  }
+
+  renderSyncStatus(info) {
+    const button = document.getElementById('syncStatusBtn');
+    if (!button || !info) return;
+    const labels = {
+      syncing: '同步中',
+      synced: '已同步',
+      local: '仅本机',
+      unavailable: '仅本机',
+      error: '同步失败',
+    };
+    const titles = {
+      syncing: '正在同步任务进度',
+      synced: '任务进度已同步',
+      local: '当前数据只在这台浏览器',
+      unavailable: '任务进度还只在这台浏览器',
+      error: '同步失败，点此重试',
+    };
+    button.hidden = false;
+    button.textContent = labels[info.status] || '仅本机';
+    button.title = titles[info.status] || '';
+    button.className = `sync-status sync-${info.status || 'local'}`;
+    if (info.status === 'unavailable' && !this._toldLocalOnly) {
+      this._toldLocalOnly = true;
+      this.toast('任务进度还只在这台浏览器');
+    }
+    if (info.taskChanged && info.taskNumber) {
+      this.toast(`任务进度已和另一台电脑对齐，现在是第 ${info.taskNumber} 次任务`);
+    }
   }
 
   // =========================================================================
@@ -703,6 +913,7 @@ export class App {
   toast(message, type = 'info') {
     const container = document.getElementById('toastContainer');
     if (!container) return;
+    container.replaceChildren();
     const el = document.createElement('div');
     el.className = `toast ${type}`;
     el.textContent = message;

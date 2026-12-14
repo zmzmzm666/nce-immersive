@@ -8,7 +8,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="新概念英语沉浸式学习工具：课文点读、双语对照、查词、生词本、回译练习与 AI 批改。" />
   <meta name="robots" content="index,follow,max-image-preview:large" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -39,11 +39,11 @@
     <form id="loginForm" class="auth-form" autocomplete="on">
       <label>
         <span>邮箱</span>
-        <input type="email" name="email" placeholder="you@example.com" required />
+        <input type="email" name="email" autocomplete="email" placeholder="you@example.com" required />
       </label>
       <label>
         <span>密码</span>
-        <input type="password" name="password" placeholder="请输入密码" required minlength="6" />
+        <input type="password" name="password" autocomplete="current-password" placeholder="请输入密码" required minlength="6" />
       </label>
       <button type="submit" class="primary-btn auth-submit">登 录</button>
       <div class="auth-links-row">
@@ -54,15 +54,15 @@
     <form id="registerForm" class="auth-form hidden" autocomplete="on">
       <label>
         <span>用户名</span>
-        <input type="text" name="username" placeholder="给自己起个名字" maxlength="30" required />
+        <input type="text" name="username" autocomplete="username" placeholder="给自己起个名字" maxlength="30" required />
       </label>
       <label>
         <span>邮箱</span>
-        <input type="email" name="email" placeholder="you@example.com" required />
+        <input type="email" name="email" autocomplete="email" placeholder="you@example.com" required />
       </label>
       <label>
         <span>密码</span>
-        <input type="password" name="password" placeholder="至少 6 位" required minlength="6" />
+        <input type="password" name="password" autocomplete="new-password" placeholder="至少 6 位" required minlength="6" />
       </label>
       <button type="submit" class="primary-btn auth-submit">注 册</button>
     </form>
@@ -72,7 +72,7 @@
       <p class="auth-form-desc">输入注册邮箱，系统将发送一封密码重置邮件到您的邮箱。</p>
       <label>
         <span>注册邮箱</span>
-        <input type="email" name="email" placeholder="you@example.com" required />
+        <input type="email" name="email" autocomplete="email" placeholder="you@example.com" required />
       </label>
       <button type="submit" class="primary-btn auth-submit">发送重置邮件</button>
       <div class="auth-links-row">
@@ -85,11 +85,11 @@
       <p class="auth-form-desc">您已通过邮箱验证，请为账号设置一个新密码。</p>
       <label>
         <span>新密码</span>
-        <input type="password" name="password" placeholder="至少 6 位" required minlength="6" />
+        <input type="password" name="password" autocomplete="new-password" placeholder="至少 6 位" required minlength="6" />
       </label>
       <label>
         <span>确认新密码</span>
-        <input type="password" name="confirm" placeholder="再次输入新密码" required minlength="6" />
+        <input type="password" name="confirm" autocomplete="new-password" placeholder="再次输入新密码" required minlength="6" />
       </label>
       <button type="submit" class="primary-btn auth-submit">重 置 密 码</button>
     </form>
@@ -105,11 +105,13 @@
 <div id="app" class="hidden">
   <header class="app-header">
     <div class="header-content">
-      <button id="appTitle" class="app-title-btn" title="回到课程列表">📚 新概念英语 · 沉浸学习</button>
+      <button id="appTitle" class="app-title-btn" title="回到任务清单">📚 新概念英语 · 沉浸学习</button>
       <p class="subtitle">New Concept English · Immersive Learning</p>
     </div>
     <div class="header-actions">
       <button id="homeNavBtn" class="header-nav-btn" type="button">🏠 任务</button>
+      <button id="navMenuBtn" class="nav-menu-btn" type="button" aria-expanded="false" aria-controls="siteMenu">菜单</button>
+      <div id="siteMenu" class="site-menu">
       <button id="libraryNavBtn" class="header-nav-btn" type="button">📚 自选课文</button>
       <button id="vocabNavBtn" class="header-nav-btn" type="button">📖 生词本</button>
       <button id="translationsNavBtn" class="header-nav-btn" type="button">📝 我的回译练习</button>
@@ -139,17 +141,14 @@
           <path d="M17.5 11.18C16.82 11.39 16.11 11.5 15.37 11.5C11.47 11.5 8.31 8.34 8.31 4.44C8.31 3.7 8.42 2.99 8.63 2.31C5.46 3.07 3 5.92 3 9.37C3 13.27 6.16 16.43 10.06 16.43C13.51 16.43 16.36 13.97 17.12 10.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
+      </div>
+      <button id="syncStatusBtn" class="sync-status" type="button" hidden>仅本机</button>
     </div>
   </header>
 
   <!-- ============ 首页：一次任务清单 ============ -->
   <section id="homeView" class="module-view hidden">
     <div id="taskHomeBody" class="task-home"></div>
-    <div class="task-home-links">
-      <button id="homeLibraryBtn" class="nav-btn" type="button">📚 自选课文</button>
-      <button id="homeVocabBtn" class="nav-btn" type="button">📖 生词本 · 拼写练习</button>
-      <button id="homeTranslationsBtn" class="nav-btn" type="button">📝 我的回译练习</button>
-    </div>
   </section>
 
   <!-- ============ 自选课文：课程列表 + 课文学习 ============ -->
@@ -240,6 +239,11 @@
           <span id="currentLessonLabel" class="lesson-label"></span>
           <button id="backTranslateBtn" class="primary-btn small" type="button">✍️ 回译练习</button>
           <button id="exitBackTranslateBtn" class="nav-btn small hidden" type="button">← 返回课文</button>
+          <div class="back-translate-actions hidden" id="backTranslateActions">
+            <p id="gradeProgress" class="grade-progress" hidden></p>
+            <button id="saveBackTranslateBtn" class="primary-btn small" type="button">完成回译</button>
+            <button id="gradeBackTranslateBtn" class="primary-btn small hidden" type="button">用 DeepSeek 批改</button>
+          </div>
         </div>
 
         <section class="lyrics-container" aria-label="双语歌词区">
@@ -250,9 +254,6 @@
             <p>--nce.ichochy.com--</p>
             <p>❤️❤️❤️</p>
             <button id="supportBtn" class="support-btn" type="button">打赏支持</button>
-          </div>
-          <div class="back-translate-actions hidden" id="backTranslateActions">
-            <button id="saveBackTranslateBtn" class="primary-btn" type="button">💾 完成回译</button>
           </div>
         </section>
 
@@ -270,7 +271,8 @@
         <button type="button" class="module-tab active" data-vocab-tab="learning">📚 学习中</button>
         <button type="button" class="module-tab" data-vocab-tab="eliminated">✅ 已消灭</button>
       </div>
-      <button id="startQuizBtn" class="module-tab start-quiz-btn" type="button">🧪 开始测试</button>
+      <button id="startQuizBtn" class="module-tab start-quiz-btn" type="button">拼写练习</button>
+      <span id="quizDisabledHint" class="quiz-disabled-hint" hidden>先在课文里把词加入生词本</span>
     </div>
     <div id="vocabStats" class="vocab-stats"></div>
     <div id="vocabCards" class="vocab-cards"></div>
@@ -280,7 +282,7 @@
   <section id="quizView" class="module-view hidden">
     <div class="quiz-header">
       <button id="quizCloseBtn" class="nav-btn" type="button">← 返回</button>
-      <h2>🧪 生词测验</h2>
+      <h2>拼写练习</h2>
       <span id="quizProgress" class="quiz-progress">0/0</span>
     </div>
     <div id="quizBody" class="quiz-body"></div>
@@ -380,8 +382,12 @@
         部分服务商（如 OpenCode）不允许浏览器跨域直连。应用会自动尝试通过本站
         <code>/api/ai</code> 转发（本地 <code>node serve.mjs</code> 已内置，Vercel/Netlify 部署见 README）。
       </p>
+      <div class="settings-actions">
+        <button id="saveSettingsBtn" class="primary-btn" type="button">保存设置</button>
+      </div>
+      <p class="settings-note">保存后，下面的记忆曲线参数也会一起记住。</p>
 
-      <h3>🧠 记忆曲线（生词测验）</h3>
+      <h3 class="settings-section">🧠 记忆曲线（生词测验）</h3>
       <label class="settings-field">
         <span>连续答对次数阈值</span>
         <input id="thresholdInput" type="number" min="1" max="10" step="1" />
@@ -393,16 +399,17 @@
         <small>进入待复习后，间隔 N 小时再次出现测试，答对即消灭。</small>
       </label>
 
-      <h3>💾 数据管理</h3>
+      <h3 class="settings-section">整库备份</h3>
+      <p class="settings-note">这是迁移备份，会下载全部生词、回译和批改。发给教官请用下面的周报。</p>
       <div class="settings-actions">
-        <button id="exportDataBtn" class="nav-btn" type="button">⬇️ 导出所有数据（JSON）</button>
-        <button id="importDataBtn" class="nav-btn" type="button">⬆️ 导入数据</button>
+        <button id="exportDataBtn" class="nav-btn" type="button">导出所有数据（JSON）</button>
+        <button id="importDataBtn" class="nav-btn" type="button">导入数据</button>
         <input id="importFileInput" type="file" accept="application/json,.json" hidden />
       </div>
-      <p class="settings-note">「导出所有数据」= 完整备份/迁移（生词本、回译、AI 批改）；导入会覆盖当前账号数据。</p>
+      <p class="settings-note">导入会覆盖当前账号数据。</p>
 
-      <h3>📤 导出给 AI 的周报</h3>
-      <p class="settings-note">按日期范围汇总学习情况，生成 Markdown（主）+ JSON，发给英语教官批改用，不是迁移备份。</p>
+      <h3 class="settings-section">给教官的周报</h3>
+      <p class="settings-note">按日期汇总学习情况，生成 Markdown 和 JSON，发给英语教官。这不是迁移备份。</p>
       <div class="ai-report-range">
         <label class="settings-field">
           <span>起始日期</span>
@@ -414,11 +421,7 @@
         </label>
       </div>
       <div class="settings-actions">
-        <button id="exportAiReportBtn" class="primary-btn" type="button">📋 导出给 AI 的周报</button>
-      </div>
-
-      <div class="settings-actions">
-        <button id="saveSettingsBtn" class="primary-btn" type="button">保存设置</button>
+        <button id="exportAiReportBtn" class="primary-btn" type="button">导出给 AI 的周报</button>
       </div>
     </div>
   </section>
