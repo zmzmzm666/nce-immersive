@@ -108,6 +108,9 @@ assert(
       'prep-sunday-afternoon', 'prep-last-night',
       'col-interested', 'col-good-at', 'col-arrive-in', 'col-wait-for', 'col-business',
       'use-well', 'use-brought-me',
+      'be-are-catch', 'be-are-must', 'be-even-unlucky', 'q-why-think', 'q-why-fishing',
+      'art-an-important', 'art-river', 'use-back-home', '3sg-waste-time', '3sg-everybody-says',
+      'use-gave-me', 'col-interested-sitting',
     ].join(','),
   '已有题号保持稳定'
 );
