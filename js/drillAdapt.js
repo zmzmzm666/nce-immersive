@@ -1228,6 +1228,25 @@ export function renderDiffHTML(diff, escapeHTML) {
 }
 
 /**
+ * 相同的词占多数时，用词级对照标出改动。
+ * 答得差很远时返回 false，改成「你的答案 / 参考答案」两行，避免把无关词嵌进参考句。
+ * 不参与对错判断。
+ */
+export function shouldShowWordDiff(diff) {
+  if (!Array.isArray(diff) || diff.length === 0) return false;
+  const same = diff.filter((part) => part?.type === 'same').length;
+  return same / diff.length >= 0.55;
+}
+
+export function renderWrongAnswerHTML({ userText, reference, diff, alsoHTML = '' } = {}, escapeHTML) {
+  const esc = typeof escapeHTML === 'function' ? escapeHTML : (value) => String(value ?? '');
+  if (shouldShowWordDiff(diff)) {
+    return `${renderDiffHTML(diff, esc)}${alsoHTML}`;
+  }
+  return `<p class="drill-two-line">你的答案：<strong>${esc(userText)}</strong></p><p class="drill-two-line">参考答案：<strong>${esc(reference)}</strong>${alsoHTML}</p>`;
+}
+
+/**
  * 整句匹配（原有规则）或考点 check 都算对。拼写题只走整句匹配。
  * exact：规范化之后和某一条参考答案词序相同。
  */

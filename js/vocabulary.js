@@ -122,7 +122,9 @@ export class VocabularyManager {
         (item) => item.status === 'learning' || (item.status === 'review' && this.isReviewDue(item))
       );
       this.startQuizBtn.disabled = !hasTestable;
-      this.startQuizBtn.title = hasTestable ? '开始测试' : '暂无待测试的生词';
+      this.startQuizBtn.title = hasTestable ? '开始拼写练习' : '先在课文里把词加入生词本';
+      const hint = document.getElementById('quizDisabledHint');
+      if (hint) hint.hidden = hasTestable;
       this.renderStats();
       this.renderCards();
     } catch (error) {

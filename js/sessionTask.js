@@ -381,6 +381,30 @@ export class SessionTaskStore {
     this._warnedMissing = false;
     this._listenersBound = false;
     this.onChange = null;
+    this.onStatus = null;
+    this.lastStatus = null;
+  }
+
+  notifyStatus(status, detail = {}) {
+    this.lastStatus = status;
+    if (typeof this.onStatus !== 'function') return;
+    this.onStatus({
+      status,
+      taskChanged: Boolean(detail.taskChanged),
+      taskNumber: detail.taskNumber ?? null,
+    });
+  }
+
+  statusName(result) {
+    if (result?.synced) return 'synced';
+    if (result?.reason === 'unavailable') return 'unavailable';
+    if (result?.reason === 'local') return 'local';
+    return 'error';
+  }
+
+  retrySync() {
+    this._remoteOff = false;
+    return this.sync();
   }
 
   canSync() {
@@ -557,7 +581,10 @@ export class SessionTaskStore {
    * 拉取远端，与本地合并，再写回两边。远端不可用时保持本地数据不动。
    */
   sync() {
-    if (!this.canSync()) return Promise.resolve({ synced: false, reason: 'local' });
+    if (!this.canSync()) {
+      this.notifyStatus('local');
+      return Promise.resolve({ synced: false, reason: 'local' });
+    }
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = null;
@@ -567,11 +594,13 @@ export class SessionTaskStore {
       return this._syncPromise;
     }
     this._syncPromise = (async () => {
+      this.notifyStatus('syncing');
       let result = { synced: false };
       do {
         this._pending = false;
         result = await this._syncOnce();
       } while (this._pending && this.canSync() && !this._remoteOff);
+      this.notifyStatus(this.statusName(result), result);
       return result;
     })().finally(() => {
       this._syncPromise = null;
@@ -646,6 +675,11 @@ export class SessionTaskStore {
     const merged = mergeSessionState(local, remote.payload);
     const localChanged = sessionStateFingerprint(local) !== sessionStateFingerprint(merged);
     const remoteChanged = sessionStateFingerprint(remote.payload) !== sessionStateFingerprint(merged);
+    const beforeNumber = Number(local.currentTask?.number) || 0;
+    const afterNumber = Number(merged.currentTask?.number) || 0;
+    const taskNote = beforeNumber && afterNumber && beforeNumber !== afterNumber
+      ? { taskChanged: true, taskNumber: afterNumber }
+      : {};
     if (localChanged) {
       this.writeSnapshot(merged, { silent: true });
       this.onChange?.();
@@ -659,14 +693,14 @@ export class SessionTaskStore {
             this._warnedMissing = true;
             console.warn('user_state 表还不存在，一次任务进度只保存在这台浏览器。请在 Supabase SQL Editor 执行 schema.sql 里的 user_state 段。');
           }
-          return { synced: false, reason: 'unavailable', merged };
+          return { synced: false, reason: 'unavailable', merged, ...taskNote };
         }
-        if (!saved?.ok) return { synced: false, reason: 'offline', merged };
+        if (!saved?.ok) return { synced: false, reason: 'offline', merged, ...taskNote };
       } catch (error) {
         console.error('写回一次任务进度失败', error);
-        return { synced: false, reason: 'error', merged };
+        return { synced: false, reason: 'error', merged, ...taskNote };
       }
     }
-    return { synced: true, merged };
+    return { synced: true, merged, ...taskNote };
   }
 }

@@ -267,10 +267,10 @@ try {
   // 6) 点击标题返回默认视图
   await cdp.eval(`document.getElementById('appTitle').click()`);
   await sleep(500);
-  const playerVisible = await cdp.eval(
-    `!document.getElementById('playerView').classList.contains('hidden')`
+  const homeVisible = await cdp.eval(
+    `!document.getElementById('homeView').classList.contains('hidden')`
   );
-  assert(playerVisible, '点击标题返回课文视图');
+  assert(homeVisible, '点击标题回到任务清单');
 
   // 7) 查词模式开关
   await cdp.eval(`document.getElementById('wordLookupToggle').click()`);
@@ -302,6 +302,13 @@ try {
     input.dispatchEvent(new Event('input'));
   `);
   await cdp.eval(`document.getElementById('saveBackTranslateBtn').click()`);
+  await sleep(400);
+  const emptyConfirm = await cdp.eval(
+    `document.getElementById('confirmModal').classList.contains('open')`
+  );
+  if (emptyConfirm) {
+    await cdp.eval(`document.getElementById('confirmOkBtn').click()`);
+  }
   await sleep(1200);
   const savedToast = await cdp.eval(
     `Array.from(document.querySelectorAll('.toast')).some(t => t.textContent.includes('回译已保存'))`

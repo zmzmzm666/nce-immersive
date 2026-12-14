@@ -6,6 +6,7 @@
  */
 
 import { dataService } from './data.js';
+import { mapAuthError } from './authMessages.js';
 import { isSupabaseConfigured } from './supabase-config.js';
 
 export class AuthManager {
@@ -39,8 +40,13 @@ export class AuthManager {
     this.backToLoginBtn?.addEventListener('click', () => this.switchTab('login'));
     this.demoBtn.addEventListener('click', () => this.handleDemoMode());
 
-    // 未配置 Supabase 时突出显示本地体验模式
-    if (!isSupabaseConfigured()) {
+    const divider = document.querySelector('.auth-divider');
+    const hint = document.querySelector('.auth-hint');
+    if (isSupabaseConfigured()) {
+      this.demoBtn.classList.add('hidden');
+      divider?.classList.add('hidden');
+      hint?.classList.add('hidden');
+    } else {
       this.demoBtn.classList.add('highlight');
     }
   }
@@ -78,14 +84,17 @@ export class AuthManager {
     this.messageEl.className = `auth-message ${type}`;
   }
 
-  setLoading(form, loading) {
-    const submitBtn = form.querySelector('button[type="submit"]');
-    if (!submitBtn) return;
-    submitBtn.disabled = loading;
-    submitBtn.textContent = loading ? '请稍候...' : submitBtn.dataset.originalText || submitBtn.textContent;
-    if (!submitBtn.dataset.originalText) {
-      submitBtn.dataset.originalText = submitBtn.textContent;
+  setBusy(button, loading) {
+    if (!button) return;
+    if (!button.dataset.originalText) {
+      button.dataset.originalText = button.textContent;
     }
+    button.disabled = loading;
+    button.textContent = loading ? '请稍候...' : button.dataset.originalText;
+  }
+
+  setLoading(form, loading) {
+    this.setBusy(form?.querySelector('button[type="submit"]'), loading);
   }
 
   async handleLogin(event) {
@@ -101,7 +110,7 @@ export class AuthManager {
       await dataService.signIn({ email, password });
       this.onAuthenticated(dataService.user, dataService.mode);
     } catch (error) {
-      this.setMessage(error.message || '登录失败，请重试。', 'error');
+      this.setMessage(mapAuthError(error.message, '登录失败，请重试。'), 'error');
     } finally {
       this.setLoading(form, false);
     }
@@ -132,7 +141,7 @@ export class AuthManager {
       }
       this.onAuthenticated(dataService.user, dataService.mode);
     } catch (error) {
-      this.setMessage(error.message || '注册失败，请重试。', 'error');
+      this.setMessage(mapAuthError(error.message, '注册失败，请重试。'), 'error');
     } finally {
       this.setLoading(form, false);
     }
@@ -140,14 +149,14 @@ export class AuthManager {
 
   async handleDemoMode() {
     this.setMessage('');
-    this.setLoading(this.loginForm, true);
+    this.setBusy(this.demoBtn, true);
     try {
       await dataService.enterDemoMode();
       this.onAuthenticated(dataService.user, dataService.mode);
     } catch (error) {
-      this.setMessage(error.message || '进入本地模式失败。', 'error');
+      this.setMessage(mapAuthError(error.message, '进入本地模式失败。'), 'error');
     } finally {
-      this.setLoading(this.loginForm, false);
+      this.setBusy(this.demoBtn, false);
     }
   }
 
@@ -167,7 +176,7 @@ export class AuthManager {
         'success'
       );
     } catch (error) {
-      this.setMessage(error.message || '发送重置邮件失败，请稍后重试。', 'error');
+      this.setMessage(mapAuthError(error.message, '发送重置邮件失败，请稍后重试。'), 'error');
     } finally {
       this.setLoading(form, false);
     }
@@ -200,7 +209,7 @@ export class AuthManager {
       this.switchTab('login');
       this.setMessage('密码已重置，请使用新密码登录。', 'success');
     } catch (error) {
-      this.setMessage(error.message || '重置密码失败，请重试或重新点击邮件中的链接。', 'error');
+      this.setMessage(mapAuthError(error.message, '重置密码失败，请重试或重新点击邮件中的链接。'), 'error');
     } finally {
       this.setLoading(form, false);
     }

@@ -12,6 +12,14 @@ import { getStorage, setStorage, getPlayTime, savePlayTime, getCurrentUnitIndex,
 import { LRCParser } from './LRCParser.js';
 import { CacheManager, ResourceLoader } from './managers/CacheManager.js';
 import { EventManager } from './managers/EventManager.js';
+import {
+  BT_DRAFT_PREFIX,
+  clearDraft,
+  draftStorageKey,
+  isImeKey,
+  readDraft,
+  writeDraft,
+} from './draftStore.js';
 
 /**
  * 核心阅读系统类
@@ -45,6 +53,12 @@ export class ReadingSystem {
     this.onWordClick = null; // (word, element) => void
     this.onUnitLoaded = null; // () => void
     this.onBackTranslationModeChange = null; // (active: boolean) => void
+    this.onSaveBackTranslation = null;
+    this.onConfirmLeaveBackTranslation = null;
+    this.backTranslationDirty = false;
+    this.backTranslateEntryHidden = false;
+    this.readingTranslationLocked = false;
+    this._draftTimer = null;
 
     // 事件绑定标记，防止重复绑定
     this.bindingFlags = {
@@ -176,7 +190,9 @@ export class ReadingSystem {
 
     try {
       const response = await fetch(`${this.state.bookPath}/book.json`);
+      if (!response.ok) throw new Error('book config failed');
       const data = await response.json();
+      if (!Array.isArray(data.units)) throw new Error('book config failed');
 
       this.state.units = data.units.map((unit, index) => ({
         ...unit,
@@ -195,10 +211,45 @@ export class ReadingSystem {
       this.audioPreload.clear();
     } catch (error) {
       console.error(this.config.ERROR_MESSAGES.LOAD_CONFIG, error);
-      this.renderEmptyState(
-        `${this.config.ERROR_MESSAGES.LOAD_CONFIG}: ${this.state.bookPath}/book.json`
-      );
+      this.state.units = [];
+      this.renderUnitList();
+      this.renderLessonMessage('这篇课文暂时打不开。', { retry: true });
     }
+  }
+
+  showLessonLoading() {
+    if (!this.dom.lyricsDisplay) return;
+    setHTML(this.dom.lyricsDisplay, '<p class="placeholder">正在打开课文…</p>');
+  }
+
+  renderLessonMessage(message, { retry = false } = {}) {
+    if (!this.dom.lyricsDisplay) return;
+    const button = retry
+      ? '<p class="lesson-retry"><button type="button" id="lessonRetryBtn" class="primary-btn">重试</button></p>'
+      : '';
+    setHTML(
+      this.dom.lyricsDisplay,
+      `<p class="placeholder">${escapeHTML(message)}</p>${button}`
+    );
+    if (retry) {
+      document.getElementById('lessonRetryBtn')?.addEventListener('click', () => {
+        this.retryLessonLoad();
+      });
+    }
+  }
+
+  async retryLessonLoad() {
+    this.showLessonLoading();
+    if (!this.state.units.length) {
+      await this.loadBookConfig();
+    }
+    if (!this.state.units.length) return;
+    const index = clamp(
+      Number.isFinite(this.state.currentUnitIndex) ? this.state.currentUnitIndex : 0,
+      0,
+      this.state.units.length - 1
+    );
+    await this.loadUnitByIndex(index);
   }
 
   /**
@@ -300,8 +351,12 @@ export class ReadingSystem {
   async loadUnitByIndex(unitIndex, options = {}) {
     const { shouldScrollUnitIntoView = false } = options;
 
-    // 切换课文时退出回译练习模式
-    if (this.state.backTranslationMode) {
+    if (this.state.backTranslationMode && unitIndex !== this.state.currentUnitIndex) {
+      const ok = await this.confirmLeaveBackTranslation();
+      if (!ok) return;
+      this.flushBackTranslationDraft();
+      this.exitBackTranslation();
+    } else if (this.state.backTranslationMode) {
       this.exitBackTranslation();
     }
 
@@ -319,8 +374,11 @@ export class ReadingSystem {
     try {
       let lrcText = this.lrcCache.get(unit.lrc);
       if (!lrcText) {
+        this.showLessonLoading();
         const response = await fetch(unit.lrc);
+        if (!response.ok) throw new Error('lyric failed');
         lrcText = await response.text();
+        if (!lrcText || lrcText.trim().startsWith('<')) throw new Error('lyric failed');
         this.lrcCache.set(unit.lrc, lrcText);
       }
 
@@ -332,9 +390,7 @@ export class ReadingSystem {
       this.onUnitLoaded?.();
     } catch (error) {
       console.error(this.config.ERROR_MESSAGES.LOAD_LYRIC, error);
-      if (this.dom.lyricsDisplay) {
-        setHTML(this.dom.lyricsDisplay, `<p class="placeholder">${this.config.ERROR_MESSAGES.LOAD_FAILED}</p>`);
-      }
+      this.renderLessonMessage('这篇课文暂时打不开。', { retry: true });
     }
 
     // 设置音频源
@@ -526,29 +582,128 @@ export class ReadingSystem {
     this.onBackTranslationModeChange?.(false);
   }
 
+  backTranslationDraftKey() {
+    return draftStorageKey(BT_DRAFT_PREFIX, this.getCurrentLessonMeta().lessonId);
+  }
+
   renderBackTranslation() {
     if (!this.dom.lyricsDisplay) return;
-    const sentences = this.getBackTranslationSentences();
-    if (!sentences.length) {
+    const lyrics = this.state.currentLyrics || [];
+    if (!lyrics.length) {
       setHTML(this.dom.lyricsDisplay, '<p class="placeholder">当前课文没有可回译的句子</p>');
       return;
     }
+    const draft = readDraft(localStorage, this.backTranslationDraftKey());
+    const values = Array.isArray(draft?.values) ? draft.values : [];
 
-    const html = sentences
+    const html = lyrics
       .map(
-        (item, index) => `
+        (lyric, index) => `
         <div class="bt-sentence" data-sentence-index="${index}">
           <div class="bt-head">
             <span class="bt-number">${index + 1}</span>
-            <p class="bt-chinese">${escapeHTML(item.chinese || '(无中文译文)')}</p>
+            <p class="bt-chinese">${escapeHTML(lyric.chinese || '(无中文译文)')}</p>
           </div>
-          <textarea class="bt-input" rows="2" placeholder="在这里输入你的英文回译..." data-index="${index}">${escapeHTML(item.userEnglish || '')}</textarea>
+          <textarea class="bt-input" rows="2" placeholder="在这里输入你的英文回译..." data-index="${index}">${escapeHTML(values[index] || '')}</textarea>
         </div>`
       )
       .join('');
 
     setHTML(this.dom.lyricsDisplay, html);
     this.lyricLineEls = [];
+    this.backTranslationDirty = values.some((value) => String(value || '').trim());
+    this.bindBackTranslationInputs();
+    const inputs = [...this.dom.lyricsDisplay.querySelectorAll('.bt-input')];
+    const focusTarget = inputs.find((input) => !input.value.trim()) || inputs[0];
+    focusTarget?.focus();
+  }
+
+  bindBackTranslationInputs() {
+    const inputs = [...this.dom.lyricsDisplay.querySelectorAll('.bt-input')];
+    inputs.forEach((input, index) => {
+      input.addEventListener('input', () => {
+        const values = inputs.map((item) => item.value);
+        this.backTranslationDirty = values.some((value) => value.trim());
+        this.scheduleBackTranslationDraft(values);
+      });
+      input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || isImeKey(event)) return;
+        if (event.shiftKey) return;
+        event.preventDefault();
+        if (event.ctrlKey || event.metaKey) {
+          this.flushBackTranslationDraft();
+          this.onSaveBackTranslation?.();
+          return;
+        }
+        const next = inputs[index + 1];
+        if (next) next.focus();
+        else {
+          this.flushBackTranslationDraft();
+          this.onSaveBackTranslation?.();
+        }
+      });
+    });
+  }
+
+  scheduleBackTranslationDraft(values) {
+    clearTimeout(this._draftTimer);
+    this._draftTimer = setTimeout(() => {
+      this._draftTimer = null;
+      this.writeBackTranslationDraft(values);
+    }, 400);
+  }
+
+  writeBackTranslationDraft(values) {
+    const key = this.backTranslationDraftKey();
+    if (!values.some((value) => String(value || '').trim())) {
+      clearDraft(localStorage, key);
+      return;
+    }
+    writeDraft(localStorage, key, { values });
+  }
+
+  flushBackTranslationDraft() {
+    if (!this.state.backTranslationMode) return;
+    clearTimeout(this._draftTimer);
+    this._draftTimer = null;
+    const inputs = [...(this.dom.lyricsDisplay?.querySelectorAll('.bt-input') || [])];
+    if (!inputs.length) return;
+    this.writeBackTranslationDraft(inputs.map((input) => input.value));
+  }
+
+  markBackTranslationSaved() {
+    this.backTranslationDirty = false;
+    clearTimeout(this._draftTimer);
+    this._draftTimer = null;
+    clearDraft(localStorage, this.backTranslationDraftKey());
+  }
+
+  hasUnsavedBackTranslation() {
+    if (!this.state.backTranslationMode || !this.backTranslationDirty) return false;
+    return this.getBackTranslationSentences().some((sentence) => String(sentence.userEnglish || '').trim());
+  }
+
+  async confirmLeaveBackTranslation() {
+    if (!this.hasUnsavedBackTranslation()) return true;
+    if (typeof this.onConfirmLeaveBackTranslation !== 'function') return true;
+    return Boolean(await this.onConfirmLeaveBackTranslation());
+  }
+
+  setBackTranslateEntryHidden(hidden) {
+    this.backTranslateEntryHidden = Boolean(hidden);
+    this.updateBackTranslationToolbar();
+  }
+
+  setReadingTranslationLocked(locked) {
+    this.readingTranslationLocked = Boolean(locked);
+    const button = this.dom.toggleTranslationBtn;
+    if (!button) return;
+    button.disabled = this.readingTranslationLocked;
+    if (this.readingTranslationLocked) {
+      button.title = '做完理解题后再看中文';
+    } else {
+      button.removeAttribute('title');
+    }
   }
 
   /**
@@ -568,10 +723,12 @@ export class ReadingSystem {
 
   updateBackTranslationToolbar() {
     const active = this.state.backTranslationMode;
-    this.dom.backTranslateBtn?.classList.toggle('hidden', active);
+    const showEntry = !active && !this.backTranslateEntryHidden;
+    this.dom.backTranslateBtn?.classList.toggle('hidden', !showEntry);
     this.dom.exitBackTranslateBtn?.classList.toggle('hidden', !active);
     this.dom.likeAndSupport?.classList.toggle('hidden', active);
     this.dom.backTranslateActions?.classList.toggle('hidden', !active);
+    document.body.classList.toggle('back-translating', active);
   }
 
   /**
@@ -978,6 +1135,7 @@ export class ReadingSystem {
    * 切换翻译显示模式
    */
   toggleTranslationMode() {
+    if (this.readingTranslationLocked) return;
     const currentIndex = this.config.TRANSLATION_MODES.indexOf(this.state.translationMode);
     const nextIndex =
       currentIndex === -1 ? 0 : (currentIndex + 1) % this.config.TRANSLATION_MODES.length;
@@ -1362,7 +1520,12 @@ export class ReadingSystem {
     }
 
     if (this.dom.exitBackTranslateBtn) {
-      on(this.dom.exitBackTranslateBtn, 'click', () => this.exitBackTranslation());
+      on(this.dom.exitBackTranslateBtn, 'click', async () => {
+        const ok = await this.confirmLeaveBackTranslation();
+        if (!ok) return;
+        this.flushBackTranslationDraft();
+        this.exitBackTranslation();
+      });
     }
   }
 

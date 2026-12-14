@@ -18,6 +18,7 @@ import {
   ITEM_STATS_KEY,
   normalizeAnswer,
   renderDiffHTML,
+  renderWrongAnswerHTML,
   syncItemStats,
 } from './drillAdapt.js';
 
@@ -50,11 +51,12 @@ export class DailyDrillManager {
    * @param {import('./sessionTask.js').SessionTaskStore} deps.taskStore
    * @param {(kind: 'read'|'translate') => void} [deps.onOpenTaskLesson]
    */
-  constructor({ toast, switchView, taskStore, onOpenTaskLesson }) {
+  constructor({ toast, switchView, taskStore, onOpenTaskLesson, onExportWeekly }) {
     this.toast = toast;
     this.switchView = switchView;
     this.taskStore = taskStore;
     this.onOpenTaskLesson = onOpenTaskLesson;
+    this.onExportWeekly = onExportWeekly;
 
     this.homeBody = document.getElementById('taskHomeBody');
     this.drillBody = document.getElementById('dailyDrillBody');
@@ -124,7 +126,9 @@ export class DailyDrillManager {
         <div>
           <h2>📋 第 ${task.number} 次任务</h2>
           <p class="task-home-sub">一次任务 = 阅读一篇 + 回译一篇 + 弱项训练一次，不按日期计算。已完成 ${doneCount} / 3。</p>
+          <p class="task-home-sub">回译的是上一篇读过的（第 ${task.translateLesson} 课），阅读的是再下一篇（第 ${task.readLesson} 课）。</p>
         </div>
+        <button type="button" class="nav-btn" id="taskExportWeekBtn">导出本周周报</button>
       </div>
       <ol class="task-list">
         ${steps
@@ -145,7 +149,7 @@ export class DailyDrillManager {
       <div class="task-home-foot">
         ${
           complete
-            ? '<p class="task-complete-note">🎉 这次任务三项都完成了。</p><button type="button" class="primary-btn" id="taskNextBtn">开始下一次任务</button>'
+            ? '<p class="task-complete-note">这次任务三项都完成了。</p><button type="button" class="primary-btn" id="taskNextBtn">开始下一次任务</button>'
             : '<p class="task-complete-note muted">三项都完成后，可以开始下一次任务。</p>'
         }
       </div>
@@ -162,6 +166,9 @@ export class DailyDrillManager {
       await this.taskStore.startNextTask();
       this.renderHome();
       this.toast('已开始下一次任务');
+    });
+    document.getElementById('taskExportWeekBtn')?.addEventListener('click', () => {
+      this.onExportWeekly?.();
     });
   }
 
@@ -323,9 +330,10 @@ export class DailyDrillManager {
       const note = ok && grade.diff ? `<p class="drill-diff-note">${escapeHTML(DRILL_CHECK_NOTE)}</p>` : '';
       const also = ok ? '' : escapeHTML(alsoAcceptedText(current));
       const shown = grade.closest || current.answer;
-      const wrongBody = diffHtml
-        ? `${diffHtml}${also}`
-        : `参考：<strong>${escapeHTML(shown)}</strong>${also}`;
+      const wrongBody = renderWrongAnswerHTML(
+        { userText: value, reference: shown, diff: grade.diff, alsoHTML: also },
+        escapeHTML
+      );
       feedback.innerHTML = ok
         ? `✅ 正确。${escapeHTML(current.tip || '')}${note}${diffHtml}`
         : `❌ ${wrongBody}<br/>${escapeHTML(current.tip || '')}`;

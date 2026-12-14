@@ -170,10 +170,10 @@ export class SettingsManager {
     URL.revokeObjectURL(url);
   }
 
-  async exportAiReport() {
+  async exportAiReport(range = {}) {
     try {
-      const startDate = this.aiReportStart?.value;
-      const endDate = this.aiReportEnd?.value;
+      const startDate = range.startDate || this.aiReportStart?.value;
+      const endDate = range.endDate || this.aiReportEnd?.value;
       const { markdown, json, filenameBase } = await dataService.exportAiReport({
         startDate,
         endDate,
@@ -188,6 +188,16 @@ export class SettingsManager {
     } catch (error) {
       this.toast(error.message || '周报导出失败', 'error');
     }
+  }
+
+  exportLastWeek() {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - 6);
+    return this.exportAiReport({
+      startDate: this.localDateKey(start),
+      endDate: this.localDateKey(end),
+    });
   }
 
   async importData(file) {
