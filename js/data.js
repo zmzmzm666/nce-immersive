@@ -79,6 +79,16 @@ function nowISO() {
   return new Date().toISOString();
 }
 
+/** user_state 还没在 SQL Editor 里建出来时，PostgREST / Postgres 会报这些错 */
+function isMissingUserState(error) {
+  const code = String(error?.code || '');
+  const message = String(error?.message || error || '');
+  const status = Number(error?.status ?? error?.statusCode);
+  if (code === '42P01' || code === 'PGRST205' || code === 'PGRST204') return true;
+  if (status === 404 && /user_state/i.test(message)) return true;
+  return /user_state/i.test(message) && /does not exist|schema cache|could not find|not found|relation/i.test(message);
+}
+
 /**
  * 把底层网络错误翻译成可读提示。
  * Supabase 免费项目长期不活跃会被暂停，暂停后 API 域名不再解析，
@@ -352,6 +362,22 @@ function buildAiReportMarkdown(json) {
       });
       lines.push('');
     });
+  }
+  lines.push('');
+
+  lines.push('## 10. 弱项训练题统计');
+  const itemStats = tasks.drillItemStats?.items || {};
+  const statRows = Object.entries(itemStats).filter(([, stat]) => stat && stat.attempts);
+  if (!statRows.length) {
+    lines.push('（无）');
+  } else {
+    statRows
+      .sort((a, b) => (b[1].wrong || 0) - (a[1].wrong || 0) || String(a[0]).localeCompare(String(b[0])))
+      .forEach(([id, stat]) => {
+        lines.push(
+          `- ${id}：做了 ${stat.attempts} 次，错 ${stat.wrong || 0} 次，连对 ${stat.streak || 0}，最近 ${stat.lastSeen || '—'}`
+        );
+      });
   }
   lines.push('');
   return lines.join('\n');
@@ -936,8 +962,70 @@ export class DataService {
   }
 
   // =========================================================================
+  // 一次任务进度（跨设备）。表不存在或离线时返回标记，调用方继续用本地数据。
+  // =========================================================================
+
+  async loadSessionState() {
+    if (this.mode !== 'supabase' || !this.user?.id) return { skipped: true };
+    try {
+      const client = await this.getSupabaseClient();
+      const { data, error } = await client
+        .from('user_state')
+        .select('payload, updated_at')
+        .eq('user_id', this.user.id)
+        .maybeSingle();
+      if (error) {
+        if (isMissingUserState(error)) return { unavailable: true };
+        console.error('Failed to load session state:', error);
+        return { offline: true };
+      }
+      return { payload: data?.payload ?? null, updatedAt: data?.updated_at ?? null };
+    } catch (error) {
+      if (isMissingUserState(error)) return { unavailable: true };
+      console.error('Failed to load session state:', error);
+      return { offline: true };
+    }
+  }
+
+  async saveSessionState(payload) {
+    if (this.mode !== 'supabase' || !this.user?.id) return { skipped: true };
+    try {
+      const client = await this.getSupabaseClient();
+      const { error } = await client.from('user_state').upsert(
+        {
+          user_id: this.user.id,
+          payload,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' }
+      );
+      if (error) {
+        if (isMissingUserState(error)) return { unavailable: true };
+        console.error('Failed to save session state:', error);
+        return { offline: true };
+      }
+      return { ok: true };
+    } catch (error) {
+      if (isMissingUserState(error)) return { unavailable: true };
+      console.error('Failed to save session state:', error);
+      return { offline: true };
+    }
+  }
+
+  // =========================================================================
   // 数据导入 / 导出
   // =========================================================================
+
+  /** 周报带上的一次任务进度。已登录时先和云端合并，失败则用本机已有数据。 */
+  async exportTaskSnapshot() {
+    const taskStore = new SessionTaskStore({ dataService: this });
+    try {
+      await taskStore.sync();
+    } catch (error) {
+      console.error('导出前同步一次任务失败', error);
+    }
+    return taskStore.exportSnapshot();
+  }
 
   /**
    * 按本地日期闭区间导出「给 AI / 英语教官」的周报。
@@ -1027,7 +1115,7 @@ export class DataService {
       vocabularyAdded: vocabAddedInRange,
       summaries: summariesInRange,
       errorSummary: errorAgg,
-      tasks: new SessionTaskStore({ dataService: this }).exportSnapshot(),
+      tasks: await this.exportTaskSnapshot(),
     };
 
     const markdown = buildAiReportMarkdown(json);

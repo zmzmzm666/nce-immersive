@@ -1,8 +1,8 @@
 /**
  * 弱项训练的出题、判分和词级对照。
  * 纯函数，不访问网络，也不调用任何模型。
- * 做题记录来自 sessionTask.logDrill 写在 localStorage 的 nce.task.drillLog
- *（只有浏览器本地，没有远程副本）；本模块按题号汇总后再写一份 nce.drill.itemStats。
+ * 做题记录来自 sessionTask.logDrill 的 nce.task.drillLog。
+ * 本模块按题号汇总后写入 nce.drill.itemStats；登录后这两份都由 sessionTask 同步到云端。
  *
  * @module drillAdapt
  */
