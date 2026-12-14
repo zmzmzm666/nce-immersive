@@ -9,11 +9,13 @@ import {
   buildAdaptiveQueue,
   buildWordDiff,
   categoryErrorRates,
+  comparisonKey,
   dateKeyFromISO,
   daysBetween,
   drillAnswerMatches,
   foldItemStats,
   gradeAnswer,
+  normalizeAnswer,
   isDue,
   itemBaseWeight,
   localDateKey,
@@ -111,9 +113,19 @@ assert(
       'be-are-catch', 'be-are-must', 'be-even-unlucky', 'q-why-think', 'q-why-fishing',
       'art-an-important', 'art-river', 'use-back-home', '3sg-waste-time', '3sg-everybody-says',
       'use-gave-me', 'col-interested-sitting',
+      'be-are-like', 'be-is-have', 'be-is-can', 'be-am-know', 'be-am-read', 'be-are-play',
+      'be-children-hungry', 'be-sister-teacher', 'be-weather-bad', 'be-smith-busy',
+      'art-honest', 'art-university', 'art-cat-the', 'art-work', 'art-breakfast', 'art-moon', 'art-theatre', 'art-best',
+      '3sg-does-like', '3sg-doesnt-go', '3sg-watches', '3sg-studies', '3sg-has-car', '3sg-dont-speak',
+      'use-gave-pen', 'use-brought-coffee', 'use-showed-photo', 'use-sent-letter', 'use-made-cake',
+      'pf-worked-for', 'pf-since-2019', 'pf-been-twice', 'pf-gone-shop', 'pf-saw-yesterday',
+      'irr-bought-ticket', 'irr-met-friend', 'q-did-finish',
+      'col-arrive-station', 'col-wait-bus', 'col-monday-morning', 'use-speak-well',
+      'sp-because', 'sp-tomorrow', 'cap-yesterday-sunday',
     ].join(','),
   '已有题号保持稳定'
 );
+assert(BUILTIN_DRILLS.filter((item) => !item.retired).length === 100, '在役题库是 100 题');
 for (const item of BUILTIN_DRILLS) {
   assert(item.id && item.category && item.type && item.prompt && item.answer && item.tip, `${item.id} 字段齐全`);
   if (item.type === 'spelling') assert(!item.check, `${item.id} 拼写题不加 check`);
@@ -499,6 +511,111 @@ for (let run = 0; run < realRuns; run += 1) {
   if (present.size < allCategories.size) missedSomeCategory = true;
 }
 assert(missedSomeCategory, '没有错误记录时，不再每次强迫每个类别都出现');
+
+const NEW_DRILL_IDS = [
+  'be-are-like', 'be-is-have', 'be-is-can', 'be-am-know', 'be-am-read', 'be-are-play',
+  'be-children-hungry', 'be-sister-teacher', 'be-weather-bad', 'be-smith-busy',
+  'art-honest', 'art-university', 'art-cat-the', 'art-work', 'art-breakfast', 'art-moon', 'art-theatre', 'art-best',
+  '3sg-does-like', '3sg-doesnt-go', '3sg-watches', '3sg-studies', '3sg-has-car', '3sg-dont-speak',
+  'use-gave-pen', 'use-brought-coffee', 'use-showed-photo', 'use-sent-letter', 'use-made-cake',
+  'pf-worked-for', 'pf-since-2019', 'pf-been-twice', 'pf-gone-shop', 'pf-saw-yesterday',
+  'irr-bought-ticket', 'irr-met-friend', 'q-did-finish',
+  'col-arrive-station', 'col-wait-bus', 'col-monday-morning', 'use-speak-well',
+  'sp-because', 'sp-tomorrow', 'cap-yesterday-sunday',
+];
+const NEW_DRILL_WRONG = {
+  'be-are-like': 'They are like this song.',
+  'be-is-have': 'She is have a new bag.',
+  'be-is-can': 'He is can swim.',
+  'be-am-know': 'I am know the answer.',
+  'be-am-read': 'I am read a newspaper every morning.',
+  'be-are-play': 'The boys are play football after school.',
+  'be-children-hungry': 'The children very hungry.',
+  'be-sister-teacher': 'My sister a teacher.',
+  'be-weather-bad': 'The weather very bad last Friday.',
+  'be-smith-busy': 'Mr. Smith very busy today.',
+  'art-honest': 'a',
+  'art-university': 'an',
+  'art-cat-the': 'a',
+  'art-work': 'the',
+  'art-breakfast': 'a',
+  'art-moon': 'a',
+  'art-theatre': 'They went to theatre on Saturday.',
+  'art-best': 'a',
+  '3sg-does-like': 'Does he likes coffee?',
+  '3sg-doesnt-go': "She doesn't goes to the office.",
+  '3sg-watches': 'He watch TV every evening.',
+  '3sg-studies': 'She study English at night.',
+  '3sg-has-car': 'Tom have a small car.',
+  '3sg-dont-speak': "He don't speak French.",
+  'use-gave-pen': 'She gave a me pen.',
+  'use-brought-coffee': 'He brought a her cup of coffee.',
+  'use-showed-photo': 'She showed a me photo.',
+  'use-sent-letter': 'I sent a him letter last week.',
+  'use-made-cake': 'My mother made a me cake yesterday.',
+  'pf-worked-for': 'He works here for ten years.',
+  'pf-since-2019': 'for',
+  'pf-been-twice': 'She has gone to Beijing twice.',
+  'pf-gone-shop': 'Where is Tom? He has been to the shop.',
+  'pf-saw-yesterday': 'I have seen him yesterday.',
+  'irr-bought-ticket': 'I buy a ticket yesterday.',
+  'irr-met-friend': 'I meet an old friend last night.',
+  'q-did-finish': 'You finished the work yesterday?',
+  'col-arrive-station': 'in',
+  'col-wait-bus': 'She is waiting the bus.',
+  'col-monday-morning': 'in',
+  'use-speak-well': 'She speaks English good.',
+  'sp-because': 'becouse',
+  'sp-tomorrow': 'tommorow',
+  'cap-yesterday-sunday': ['yesterday was sunday.', 'Yesterday was sunday.', 'yesterday was Sunday.'],
+};
+
+function checkPatternsHit(item, text) {
+  const texts = [normalizeAnswer(text), comparisonKey(text)];
+  return item.check.every((pattern) => {
+    const flags = pattern.flags.includes('i') ? 'i' : '';
+    const re = new RegExp(pattern.source, flags);
+    return texts.some((candidate) => re.test(candidate));
+  });
+}
+
+assert(NEW_DRILL_IDS.length === 44, '本次新增 44 题');
+for (const id of NEW_DRILL_IDS) {
+  const item = itemById(id);
+  assert(item && item.retired !== true, `${id} 是在役新题`);
+  const texts = [item.answer, ...(item.answers || [])];
+  for (const text of texts) {
+    if (item.type === 'spelling') {
+      assert(!item.check, `${id} 拼写题不加 check`);
+    } else {
+      assert(checkPatternsHit(item, text), `${id} 的 check 接受：${text}`);
+    }
+    const graded = gradeAnswer(item, text);
+    assert(graded.correct, `${id} 的答案算对：${text}`);
+  }
+  const wrongs = [].concat(NEW_DRILL_WRONG[id] || []);
+  assert(wrongs.length > 0, `${id} 有代表错答`);
+  for (const wrong of wrongs) {
+    assert(!gradeAnswer(item, wrong).correct, `${id} 的错答不算对：${wrong}`);
+    if (item.check) assert(!checkPatternsHit(item, wrong), `${id} 的 check 拒绝错答：${wrong}`);
+  }
+}
+assert(gradeAnswer(itemById('cap-yesterday-sunday'), 'Yesterday was Sunday').exact, '句末标点不影响大写题');
+assert(gradeAnswer(itemById('sp-caught'), 'CAUGHT').exact, '原有拼写题仍然忽略大小写');
+assert(drillAnswerMatches(itemById('art-work'), '不填'), 'go to work 写不填算对');
+assert(drillAnswerMatches(itemById('art-breakfast'), 'x'), 'breakfast 写 x 算对');
+assert(!gradeAnswer(itemById('be-weather-bad'), 'The weather was very bad on last Friday.').correct, 'last Friday 前多了 on 不算对');
+assert(!gradeAnswer(itemById('use-sent-letter'), 'I sent him a letter at last week.').correct, 'last week 前多了 at 不算对');
+assert(!gradeAnswer(itemById('irr-bought-ticket'), 'I bought a ticket on yesterday.').correct, 'yesterday 前多了 on 不算对');
+assert(!gradeAnswer(itemById('pf-saw-yesterday'), 'I have saw him yesterday.').correct, 'have saw 仍然不算对');
+assert(!gradeAnswer(itemById('pf-saw-yesterday'), "I've seen him yesterday.").correct, "I've seen 加 yesterday 不算对");
+assert(!gradeAnswer(itemById('irr-bought-ticket'), "I've bought a ticket yesterday.").correct, '完成时不能和 yesterday 连用');
+assert(!gradeAnswer(itemById('irr-met-friend'), 'I have met an old friend last night.').correct, '完成时不能和 last night 连用');
+assert(!gradeAnswer(itemById('use-sent-letter'), "I've sent him a letter last week.").correct, '完成时不能和 last week 连用');
+assert(!gradeAnswer(itemById('use-made-cake'), 'My mother has made me a cake yesterday.').correct, 'has made 不能和 yesterday 连用');
+assert(gradeAnswer(itemById('be-is-have'), "She's got a new bag.").exact, "She's got 算对");
+assert(gradeAnswer(itemById('pf-worked-for'), "He's worked here for ten years.").exact, "He's worked 算对");
+assert(!gradeAnswer(itemById('q-did-finish'), 'Did you finished the work yesterday?').correct, 'did 后面不用过去式');
 
 if (failed) {
   console.error(`\n${failed} 项失败`);

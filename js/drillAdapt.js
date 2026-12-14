@@ -37,6 +37,8 @@ const CATEGORY_WINDOW = 20;
  *   check     可选。考点碎片，正则数组。改错、翻译、整句题要写。
  *             每一条都命中，并且答案不要短得离谱（不少于最长参考答案词数的大约一半），就算对。
  *             拼写题不要写 check，必须和答案一致。
+ *   caseSensitive 可选。true 时大小写也要和参考答案一致（句首、星期几）。
+ *             句末标点、多余空格，以及已登记的缩写，仍然忽略。
  *   tip       做错时给学习者看的一句说明。
  * 退役：删掉这条，或者加上 retired: true。退役的题不再抽，旧的做题记录还留着。
  */
@@ -508,6 +510,435 @@ export const BUILTIN_DRILLS = [
     check: [/\binterested in sitting\b/i, /\bboat\b/i],
     tip: 'be interested in 后面接名词或动词的 -ing 形式：interested in sitting。in 不能漏，sit 要变成 sitting。',
   },
+
+  // ---- 2026-12-14 题库扩充（多写或漏写 be、冠词、三单、双宾语、时态、搭配、拼写）----
+  // be 和句子骨架
+  {
+    id: 'be-are-like',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时，表示喜欢）：They are like this song.',
+    answer: 'They like this song.',
+    check: [/\bthey like\b/i, /\bsong\b/i],
+    tip: 'like 是实义动词，前面不加 are。喜欢这首歌：They like this song。',
+  },
+  {
+    id: 'be-is-have',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时）：She is have a new bag.',
+    answer: 'She has a new bag.',
+    answers: ['She has got a new bag.', "She's got a new bag."],
+    check: [/\b(?:she has|she's got)\b/i, /\bbag\b/i],
+    tip: 'have 是实义动词，前面不加 is。主语 she 用 has。',
+  },
+  {
+    id: 'be-is-can',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错：He is can swim.',
+    answer: 'He can swim.',
+    check: [/\bhe can swim\b/i],
+    tip: 'can 是情态动词，前面不能加 be，后面直接接动词原形。',
+  },
+  {
+    id: 'be-am-know',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时）：I am know the answer.',
+    answer: 'I know the answer.',
+    check: [/\bi know\b/i, /\banswer\b/i],
+    tip: 'know 是实义动词，前面不加 am。',
+  },
+  {
+    id: 'be-am-read',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时，每天的习惯）：I am read a newspaper every morning.',
+    answer: 'I read a newspaper every morning.',
+    check: [/\bi read\b/i, /\bnewspaper\b/i, /\bevery morning\b/i],
+    tip: '习惯用一般现在时。read 是实义动词，前面不加 am。',
+  },
+  {
+    id: 'be-are-play',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时，习惯）：The boys are play football after school.',
+    answer: 'The boys play football after school.',
+    check: [/\bboys play\b/i, /\bfootball\b/i],
+    tip: 'play 是实义动词，前面不加 are。after school 表示习惯，用一般现在时。',
+  },
+  {
+    id: 'be-children-hungry',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时）：The children very hungry.',
+    answer: 'The children are very hungry.',
+    answers: ['The children are hungry.'],
+    check: [/\bchildren are\b/i, /\bhungry\b/i],
+    tip: '形容词 hungry 前面要有 be。children 是复数，用 are。',
+  },
+  {
+    id: 'be-sister-teacher',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（一般现在时，说职业）：My sister a teacher.',
+    answer: 'My sister is a teacher.',
+    check: [/\bsister is\b/i, /\ba teacher\b/i],
+    tip: '说职业时，名词前面要有 be：is a teacher。',
+  },
+  {
+    id: 'be-weather-bad',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（上周五）：The weather very bad last Friday.',
+    answer: 'The weather was very bad last Friday.',
+    answers: ['The weather was bad last Friday.', 'Last Friday the weather was very bad.', 'Last Friday, the weather was very bad.'],
+    check: [/\bweather was\b/i, /\bbad\b/i, /\blast friday\b/i, /^(?!.*\b(?:on|in|at) last friday\b)/i],
+    tip: '形容词 bad 前面要有 be。last Friday 是过去，weather 用 was。last 前面不加 on。',
+  },
+  {
+    id: 'be-smith-busy',
+    category: 'be 和句子骨架',
+    type: 'fix',
+    prompt: '改错（今天）：Mr. Smith very busy today.',
+    answer: 'Mr. Smith is very busy today.',
+    answers: ['Mr Smith is very busy today.'],
+    check: [/\bsmith is\b/i, /\bbusy\b/i, /\btoday\b/i],
+    tip: '形容词 busy 前面要有 be。说的是今天，Mr. Smith 用 is。',
+  },
+
+  // 冠词
+  {
+    id: 'art-honest',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the：He is ______ honest man.（一个诚实的人）',
+    answer: 'an',
+    answers: ['He is an honest man.'],
+    check: [/^(?:an)$|\ban honest\b/i],
+    tip: 'honest 的 h 不发音，以元音音素开头，用 an。',
+  },
+  {
+    id: 'art-university',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the：He is ______ university student.（一个大学生）',
+    answer: 'a',
+    answers: ['He is a university student.'],
+    check: [/^(?:a)$|\ba university\b/i],
+    tip: 'university 以辅音音素 /j/ 开头，用 a，不用 an。',
+  },
+  {
+    id: 'art-cat-the',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填第二空（a 或 the）：She has a cat. ______ cat is black.',
+    answer: 'the',
+    answers: ['She has a cat. The cat is black.', 'The cat is black.'],
+    check: [/^(?:the)$|\bthe cat is\b/i],
+    tip: '第二次提到同一只猫，用 the。',
+  },
+  {
+    id: 'art-work',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the 或不填（不填就写 ×）：My father goes to ______ work at eight.',
+    answer: '×',
+    answers: ['My father goes to work at eight.'],
+    accept: [/^(×|x|不填|\/|无|-)$/i],
+    check: [/^(?:×|x|不填|\/|无|-)$|\bto work\b/i],
+    tip: 'go to work 是固定说法，不加冠词。',
+  },
+  {
+    id: 'art-breakfast',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the 或不填（不填就写 ×）：We have ______ breakfast at seven.',
+    answer: '×',
+    answers: ['We have breakfast at seven.', 'We have breakfast at 7.'],
+    accept: [/^(×|x|不填|\/|无|-)$/i],
+    check: [/^(?:×|x|不填|\/|无|-)$|\bhave breakfast\b/i],
+    tip: '一日三餐前面不加冠词：have breakfast。',
+  },
+  {
+    id: 'art-moon',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the：At night we can see ______ moon.（世界上只有一个月亮）',
+    answer: 'the',
+    answers: ['At night we can see the moon.'],
+    check: [/^(?:the)$|\bthe moon\b/i],
+    tip: '世界上独一无二的东西用 the：the moon。',
+  },
+  {
+    id: 'art-theatre',
+    category: '冠词',
+    type: 'fix',
+    prompt: '改错（双方都知道的那家剧院）：They went to theatre on Saturday.',
+    answer: 'They went to the theatre on Saturday.',
+    answers: ['They went to the theater on Saturday.'],
+    check: [/\bwent\b/i, /\bthe theat(?:re|er)\b/i, /\bsaturday\b/i],
+    tip: '去剧院要加 the：go to the theatre。theater 是美式拼写，也可以。',
+  },
+  {
+    id: 'art-best',
+    category: '冠词',
+    type: 'fill',
+    prompt: '填 a / an / the：This is ______ best seat in the room.',
+    answer: 'the',
+    answers: ['This is the best seat in the room.'],
+    check: [/^(?:the)$|\bthe best\b/i],
+    tip: '最高级前面用 the：the best。',
+  },
+
+  // 第三人称单数
+  {
+    id: '3sg-does-like',
+    category: '第三人称单数',
+    type: 'fix',
+    prompt: '改错（一般现在时）：Does he likes coffee?',
+    answer: 'Does he like coffee?',
+    check: [/\bdoes he like\b/i, /\bcoffee\b/i],
+    tip: '有 does，后面的动词用原形 like，不要 likes。',
+  },
+  {
+    id: '3sg-doesnt-go',
+    category: '第三人称单数',
+    type: 'fix',
+    prompt: "改错（一般现在时）：She doesn't goes to the office.",
+    answer: "She doesn't go to the office.",
+    answers: ['She does not go to the office.'],
+    check: [/\bdoes not go\b/i, /\boffice\b/i],
+    tip: "doesn't 后面用动词原形 go，不要 goes。",
+  },
+  {
+    id: '3sg-watches',
+    category: '第三人称单数',
+    type: 'fix',
+    prompt: '改错（一般现在时）：He watch TV every evening.',
+    answer: 'He watches TV every evening.',
+    answers: ['He watches television every evening.'],
+    check: [/\bwatches\b/i, /\b(?:tv|television)\b/i, /\bevery evening\b/i],
+    tip: 'he 是第三人称单数，watch 要加 -es：watches。',
+  },
+  {
+    id: '3sg-studies',
+    category: '第三人称单数',
+    type: 'fix',
+    prompt: '改错（一般现在时）：She study English at night.',
+    answer: 'She studies English at night.',
+    check: [/\bstudies\b/i, /\benglish\b/i],
+    tip: '辅音加 y 结尾，第三人称把 y 改成 i 再加 -es：studies。',
+  },
+  {
+    id: '3sg-has-car',
+    category: '第三人称单数',
+    type: 'fix',
+    prompt: '改错（一般现在时）：Tom have a small car.',
+    answer: 'Tom has a small car.',
+    answers: ['Tom has got a small car.', "Tom's got a small car."],
+    check: [/\b(?:tom has|tom's got)\b/i, /\bcar\b/i],
+    tip: 'Tom 是第三人称单数，have 要变成 has。',
+  },
+  {
+    id: '3sg-dont-speak',
+    category: '第三人称单数',
+    type: 'fix',
+    prompt: "改错（一般现在时，否定）：He don't speak French.",
+    answer: "He doesn't speak French.",
+    answers: ['He does not speak French.'],
+    check: [/\bdoes not speak\b/i, /\bfrench\b/i],
+    tip: "he 的否定是 doesn't，不是 don't。doesn't 后面用原形 speak。",
+  },
+
+  // 词的用法：双宾语
+  {
+    id: 'use-gave-pen',
+    category: '词的用法',
+    type: 'translate',
+    prompt: '翻译（一般过去时）：她给了我一支钢笔。',
+    answer: 'She gave me a pen.',
+    answers: ['She gave a pen to me.', 'She gave me one pen.', 'She gave one pen to me.'],
+    check: [/\bgave\b/i, /\b(?:me a pen|me one pen|a pen to me|one pen to me)\b/i, /^(?!.*\b(?:have|has|'ve|'s) gave\b)/i],
+    tip: 'give 的双宾语：gave me a pen。不要写成 gave a me pen。',
+  },
+  {
+    id: 'use-brought-coffee',
+    category: '词的用法',
+    type: 'translate',
+    prompt: '翻译（一般过去时）：他给她带了一杯咖啡。',
+    answer: 'He brought her a cup of coffee.',
+    answers: ['He brought a cup of coffee for her.', 'He brought a cup of coffee to her.'],
+    check: [/\bbrought\b/i, /\b(?:her a cup of coffee|a cup of coffee (?:for|to) her)\b/i, /^(?!.*\b(?:have|has|'ve|'s) brought\b)/i],
+    tip: 'bring 的双宾语：brought her a cup of coffee。her 紧跟在动词后面。',
+  },
+  {
+    id: 'use-showed-photo',
+    category: '词的用法',
+    type: 'translate',
+    prompt: '翻译（一般过去时）：她给我看了一张照片。',
+    answer: 'She showed me a photo.',
+    answers: ['She showed a photo to me.', 'She showed me a photograph.', 'She showed a photograph to me.', 'She showed me a picture.', 'She showed a picture to me.'],
+    check: [/\bshowed\b/i, /\b(?:me a (?:photo|photograph|picture)|a (?:photo|photograph|picture) to me)\b/i, /^(?!.*\b(?:have|has|'ve|'s) showed\b)/i],
+    tip: 'show 的双宾语：showed me a photo。不要写成 showed a me photo。',
+  },
+  {
+    id: 'use-sent-letter',
+    category: '词的用法',
+    type: 'translate',
+    prompt: '翻译（上周）：我上周给他寄了一封信。',
+    answer: 'I sent him a letter last week.',
+    answers: ['I sent a letter to him last week.', 'Last week I sent him a letter.', 'Last week, I sent him a letter.', 'I posted a letter to him last week.', 'Last week I posted a letter to him.'],
+    check: [/\b(?:sent|posted)\b/i, /\b(?:him a letter|a letter to him)\b/i, /\blast week\b/i, /^(?!.*\b(?:on|in|at) last week\b)/i, /^(?!.*\b(?:have|has|'ve|'s) (?:sent|posted)\b)/i],
+    tip: 'send 的双宾语：sent him a letter。last week 前面不加 at 或 on。',
+  },
+  {
+    id: 'use-made-cake',
+    category: '词的用法',
+    type: 'translate',
+    prompt: '翻译（昨天）：妈妈昨天给我做了一块蛋糕。',
+    answer: 'My mother made me a cake yesterday.',
+    answers: ['Mum made me a cake yesterday.', 'Mom made me a cake yesterday.', 'My mother made a cake for me yesterday.', 'Yesterday my mother made me a cake.', 'Yesterday, my mother made me a cake.'],
+    check: [/\bmade\b/i, /\b(?:me a cake|a cake for me)\b/i, /\byesterday\b/i, /^(?!.*\b(?:on|in|at) yesterday\b)/i, /^(?!.*\b(?:have|has|'ve|'s) made\b)/i],
+    tip: 'make 的双宾语：made me a cake。不要写成 made a me cake。昨天放句首或句尾都可以。',
+  },
+
+  // 时态：现在完成时、过去时间、did 问句
+  {
+    id: 'pf-worked-for',
+    category: '现在完成时',
+    type: 'fix',
+    prompt: '改错（他现在还在这里工作）：He works here for ten years.',
+    answer: 'He has worked here for ten years.',
+    answers: ['He has been working here for ten years.', 'He has worked here for 10 years.', 'He has been working here for 10 years.', "He's worked here for ten years.", "He's been working here for ten years."],
+    check: [/\b(?:he has worked|he has been working|he's worked|he's been working)\b/i, /\bfor (?:ten|10) years\b/i],
+    tip: "从过去一直持续到现在，用 has worked 或 has been working，再加 for + 时长。He's worked 是 has 的缩写。",
+  },
+  {
+    id: 'pf-since-2019',
+    category: '现在完成时',
+    type: 'fill',
+    prompt: '填 for 或 since：He has lived here ______ 2019.',
+    answer: 'since',
+    answers: ['He has lived here since 2019.'],
+    check: [/^(?:since)$|\bsince 2019\b/i],
+    tip: 'since + 起点（2019）；for + 一段时间。',
+  },
+  {
+    id: 'pf-been-twice',
+    category: '现在完成时',
+    type: 'fix',
+    prompt: '改错（人已经回来了，去过两次）：She has gone to Beijing twice.',
+    answer: 'She has been to Beijing twice.',
+    check: [/\bhas been to\b/i, /\bbeijing\b/i, /\btwice\b/i],
+    tip: '去过又回来了：has been to。has gone to 是去了还没回来。有 twice 这种经历，用 been to。',
+  },
+  {
+    id: 'pf-gone-shop',
+    category: '现在完成时',
+    type: 'fix',
+    prompt: '改错（人还没回来）：Where is Tom? He has been to the shop.',
+    answer: 'Where is Tom? He has gone to the shop.',
+    answers: ["Where's Tom? He has gone to the shop.", 'Tom has gone to the shop.'],
+    check: [/\bhas gone to\b/i, /\bshop\b/i],
+    tip: 'Where is Tom 说明他现在不在。还没回来用 has gone to，不用 has been to。',
+  },
+  {
+    id: 'pf-saw-yesterday',
+    category: '现在完成时',
+    type: 'fix',
+    prompt: '改错（昨天已经见过，事情结束了）：I have seen him yesterday.',
+    answer: 'I saw him yesterday.',
+    answers: ['Yesterday I saw him.', 'Yesterday, I saw him.'],
+    check: [/\bsaw\b/i, /\bhim\b/i, /\byesterday\b/i, /^(?!.*\b(?:have|has|'ve|'s) (?:saw|seen)\b)/i],
+    tip: 'yesterday 是明确的过去时间，用一般过去时 saw，不用现在完成时。',
+  },
+  {
+    id: 'irr-bought-ticket',
+    category: '不规则动词',
+    type: 'translate',
+    prompt: '翻译（昨天）：我昨天买了一张票。',
+    answer: 'I bought a ticket yesterday.',
+    answers: ['Yesterday I bought a ticket.', 'Yesterday, I bought a ticket.', 'I bought one ticket yesterday.'],
+    check: [/\bbought\b/i, /\b(?:a|one) ticket\b/i, /\byesterday\b/i, /^(?!.*\b(?:on|in|at) yesterday\b)/i, /^(?!.*\b(?:have|has|'ve|'s) bought\b)/i],
+    tip: '昨天是过去，buy 的过去式是 bought。yesterday 前面不加 on，放句首或句尾都可以。',
+  },
+  {
+    id: 'irr-met-friend',
+    category: '不规则动词',
+    type: 'translate',
+    prompt: '翻译（昨晚）：昨晚我遇见了一位老朋友。',
+    answer: 'I met an old friend last night.',
+    answers: ['Last night I met an old friend.', 'Last night, I met an old friend.'],
+    check: [/\bmet\b/i, /\bold friend\b/i, /\blast night\b/i, /^(?!.*\b(?:on|in|at) last night\b)/i, /^(?!.*\b(?:have|has|'ve|'s) met\b)/i],
+    tip: '昨晚是过去，meet 的过去式是 met。last night 前面不加 on 或 in。',
+  },
+  {
+    id: 'q-did-finish',
+    category: '问句',
+    type: 'fix',
+    prompt: '改错（昨天）：You finished the work yesterday?',
+    answer: 'Did you finish the work yesterday?',
+    check: [/^did you finish\b/i, /\bwork\b/i, /\byesterday\b/i],
+    tip: '过去的一般疑问句用 Did 开头，后面接动词原形 finish。不要只用陈述句加问号。',
+  },
+
+  // 介词和搭配
+  {
+    id: 'col-arrive-station',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: '填空：We arrived ______ the station at noon.（车站是小地点）',
+    answer: 'at',
+    answers: ['We arrived at the station at noon.'],
+    check: [/^(?:at)$|\barrived at the station\b/i],
+    tip: 'arrive at + 小地点（the station）；arrive in + 城市或国家。',
+  },
+  {
+    id: 'col-wait-bus',
+    category: '介词和搭配',
+    type: 'fix',
+    prompt: '改错：She is waiting the bus.',
+    answer: 'She is waiting for the bus.',
+    answers: ["She's waiting for the bus."],
+    check: [/\bwaiting for the bus\b/i],
+    tip: '固定搭配：wait for。waiting 后面不能直接接 the bus。',
+  },
+  {
+    id: 'col-monday-morning',
+    category: '介词和搭配',
+    type: 'fill',
+    prompt: '填 at / on / in：The class begins ______ Monday morning.',
+    answer: 'on',
+    answers: ['The class begins on Monday morning.'],
+    check: [/^(?:on)$|\bon monday morning\b/i],
+    tip: '具体某一天的上午、下午用 on：on Monday morning。',
+  },
+  {
+    id: 'use-speak-well',
+    category: '词的用法',
+    type: 'fix',
+    prompt: '改错：She speaks English good.',
+    answer: 'She speaks English well.',
+    answers: ['She speaks English very well.', 'She speaks good English.'],
+    check: [/\bspeaks\b/i, /\b(?:english (?:very )?well|good english)\b/i],
+    tip: '修饰动词 speak 用副词 well。也可以说 good English（good 修饰名词）。不要说 speaks English good。',
+  },
+
+  // 拼写，以及句首、星期几的大写
+  { id: 'sp-because', category: '拼写', type: 'spelling', prompt: '拼写：因为', answer: 'because', tip: 'b-e-c-a-u-s-e。不要写成 becouse。' },
+  { id: 'sp-tomorrow', category: '拼写', type: 'spelling', prompt: '拼写：明天', answer: 'tomorrow', tip: 'to-mor-row：一个 m，两个 r。不要写成 tommorow。' },
+  {
+    id: 'cap-yesterday-sunday',
+    category: '拼写',
+    type: 'fix',
+    caseSensitive: true,
+    prompt: '改错（句首大写，星期几也大写）：yesterday was sunday.',
+    answer: 'Yesterday was Sunday.',
+    check: [/^Yesterday was Sunday\.?$/],
+    tip: '句子第一个词要大写。星期几是专有名词，Sunday 的首字母也要大写。',
+  },
 ];
 
 function escapeRegExp(text) {
@@ -563,15 +994,29 @@ function answerSurfaces(text) {
   return [normalized, stripped, comparisonKey(text)];
 }
 
+function caseSensitiveKey(text) {
+  return casePreservingExpand(text).replace(/\s+/g, ' ').trim();
+}
+
 /**
  * 参考答案、answers 列表里的任一字符串，或 accept 正则，都算对。
- * @param {{ answer?: string, answers?: string[], accept?: RegExp[] }} item
+ * caseSensitive 的题还要求大小写一致。
+ * @param {{ answer?: string, answers?: string[], accept?: RegExp[], caseSensitive?: boolean }} item
  * @param {string} userText
  */
 export function drillAnswerMatches(item, userText) {
+  const candidates = [item?.answer, ...(Array.isArray(item?.answers) ? item.answers : [])];
+  if (item?.caseSensitive) {
+    const key = caseSensitiveKey(userText);
+    if (!key) return false;
+    if (candidates.some((candidate) => candidate != null && caseSensitiveKey(candidate) === key)) return true;
+    const patterns = Array.isArray(item?.accept) ? item.accept : [];
+    if (!patterns.length) return false;
+    const surfaces = [normalizeAnswer(userText), caseSensitiveKey(userText)];
+    return patterns.some((re) => surfaces.some((surface) => re.test(surface)));
+  }
   const key = comparisonKey(userText);
   if (!key) return false;
-  const candidates = [item?.answer, ...(Array.isArray(item?.answers) ? item.answers : [])];
   if (candidates.some((candidate) => candidate != null && comparisonKey(candidate) === key)) return true;
   const patterns = Array.isArray(item?.accept) ? item.accept : [];
   if (!patterns.length) return false;
