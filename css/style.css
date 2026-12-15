@@ -4233,8 +4233,9 @@ body.back-translating .control-panel {
    2. 课文区 min-height: 220px，理解题面板 flex-shrink: 0 且 max-height: 62vh。
       播放区本身 overflow: hidden，矮屏上「读完了，做理解题」和展开后的「完成」
       会被裁到可视区域下面，面板自己的滚动也拉不回来。
-      手机上让课文区可以缩到仍能读的高度，理解题面板占用剩余空间并在内部滚动，
-      「完成」固定在面板底部。 */
+      手机上让课文区可以缩到仍能读的高度。较高的手机把理解题面板放进剩余空间，
+      题目在面板里滚动、「完成」留在面板底部。更矮的屏幕装不下一道完整的题，
+      见文件末尾：改由播放区整体滚动，避免按钮压住回答框。 */
 @media (max-width: 768px) {
   .container {
     grid-template-columns: minmax(0, 1fr);
@@ -4376,5 +4377,37 @@ body.back-translating .control-panel {
 @media (max-width: 340px) and (max-height: 720px) {
   .subtitle {
     display: none;
+  }
+}
+
+/* 高度不够同时放下课文、一道完整的理解题和「完成」时，
+   题目区会被压到只剩二三十像素，按钮就贴在回答框下半截上。
+   这种屏幕改为播放区整体滚动：题目按内容高度排开，按钮在最后一题下面。 */
+@media (max-width: 768px) and (max-height: 760px) {
+  .player-column .player-section:has(.reading-check-questions) {
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .player-section:has(.reading-check-questions) .lyrics-container {
+    flex: 0 1 auto;
+    min-height: 96px;
+    max-height: 160px;
+    overscroll-behavior: auto;
+  }
+
+  .reading-check-panel:has(.reading-check-questions) {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .player-section:has(.reading-check-questions) .reading-check-questions {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
   }
 }
