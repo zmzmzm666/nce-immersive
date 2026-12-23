@@ -5,12 +5,35 @@
  */
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const CHROME = process.env.CHROME_PATH
-  || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+// 按平台找 Chrome：CHROME_PATH 优先，其次常见安装路径，最后退回 PATH 里的命令名。
+// 这样同一份脚本在 Windows 本地、macOS 和 Linux 云端/CI 都能直接跑。
+function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const candidates = {
+    win32: [
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    ],
+    darwin: [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    ],
+    linux: [
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+    ],
+  }[process.platform] || [];
+  return candidates.find((p) => existsSync(p))
+    || (process.platform === 'win32' ? candidates[0] : 'google-chrome');
+}
+
+const CHROME = findChrome();
 const DEBUG_PORT = 9223;
 const BASE_URL = process.argv[2] || 'http://127.0.0.1:8787/';
 const SHOT_DIR = resolve(process.env.NCE_SHOT_DIR || join(tmpdir(), 'nce-shots'));
@@ -121,16 +144,30 @@ async function shot(cdp, file) {
 }
 
 const profileDir = mkdtempSync(join(tmpdir(), 'nce-smoke-'));
+// Linux 云端/CI 里常以 root 运行，Chrome 沙箱会直接拒绝启动，需要 --no-sandbox；
+// 本地桌面环境不加。可用 CHROME_NO_SANDBOX=1/0 强制开关。
+const noSandbox = process.env.CHROME_NO_SANDBOX === '1'
+  || (process.env.CHROME_NO_SANDBOX !== '0'
+    && process.platform === 'linux'
+    && typeof process.getuid === 'function'
+    && process.getuid() === 0);
 const chrome = spawn(CHROME, [
   `--remote-debugging-port=${DEBUG_PORT}`,
   `--user-data-dir=${profileDir}`,
   '--headless=new',
   '--disable-gpu',
+  ...(noSandbox ? ['--no-sandbox'] : []),
   '--no-first-run',
   '--no-default-browser-check',
   '--window-size=1440,900',
   'about:blank',
 ], { stdio: 'ignore' });
+// Chrome 路径不对时给出可读报错，而不是未捕获的 spawn 异常
+chrome.on('error', (err) => {
+  console.error(`❌ 无法启动 Chrome（${CHROME}）：${err.message}`);
+  console.error('   请确认已安装 Chrome，或用 CHROME_PATH 指定其路径。');
+  process.exit(1);
+});
 
 let cdp;
 try {
