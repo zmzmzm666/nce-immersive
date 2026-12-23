@@ -128,13 +128,22 @@ function dedupeVocabulary(rows) {
   return Array.from(map.values());
 }
 
-/** 历史生词若没有释义，尝试用内置词典自动补齐，减少“暂无翻译/暂无释义” */
+/**
+ * 历史生词若没有释义，尝试用内置词典自动补齐，减少“暂无翻译/暂无释义”。
+ * 另外给每条生词附上词典的完整释义 full_meaning（全部义项）：
+ * 入库时存的 meaning 可能只有 AI 给的 1-3 条或课文语境义，拼写题要列全时用它。
+ * 只附在展示层对象上，不回写数据库。
+ */
 async function fillMissingVocabularyMeanings(rows) {
   return Promise.all(
     (rows || []).map(async (row) => {
-      if (row.meaning) return row;
-      const meaning = await lookupLocalMeaning(row.word || '');
-      return meaning ? { ...row, meaning } : row;
+      const dictionaryMeaning = await lookupLocalMeaning(row.word || '');
+      if (!dictionaryMeaning) return row;
+      return {
+        ...row,
+        meaning: row.meaning || dictionaryMeaning,
+        full_meaning: dictionaryMeaning,
+      };
     })
   );
 }

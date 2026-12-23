@@ -4411,3 +4411,61 @@ body.back-translating .control-panel {
     overflow: visible;
   }
 }
+
+/* ===== 拼写题完整释义：逐义项列全 ===== */
+.drill-meaning-list,
+.quiz-meaning-list {
+  margin: 0 0 var(--space-3);
+  padding-left: 1.2em;
+  line-height: 1.7;
+  color: var(--ink-1);
+}
+
+.drill-meaning-list {
+  font-size: 1.05rem;
+}
+
+.quiz-meaning-list {
+  font-size: 18px;
+  text-align: left;
+}
+
+.drill-meaning .drill-prompt {
+  margin-bottom: var(--space-2);
+}
+
+/* ===== 阅读理解题：面板可收缩、题目区内滚动、完成按钮常驻 =====
+   之前面板 flex-shrink: 0 + 课文 min-height 220px，矮屏上底部回答框/完成
+   被播放区 overflow: hidden 裁掉；点原文点读时 scrollIntoView 还会把整页
+   顶走。现在面板能缩、题目在面板里滚，完成按钮始终在面板底部可见。 */
+.reading-check-panel {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.reading-check-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.reading-check-questions {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.reading-check-actions {
+  flex-shrink: 0;
+}
+
+.reading-check-panel.collapsed .reading-check-questions {
+  display: none;
+}
+
+.player-section:has(.reading-check-panel:not(.hidden)) .lyrics-container {
+  min-height: 120px;
+}

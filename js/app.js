@@ -448,8 +448,12 @@ export class App {
     if (this.readingCheckStage === 'questions') {
       const draft = readDraft(localStorage, this.comprehensionDraftKey(task));
       const savedAnswers = draft?.answers && typeof draft.answers === 'object' ? draft.answers : {};
+      panel.classList.remove('collapsed');
       panel.innerHTML = `
-        <h3>阅读理解 · 第 ${task.readLesson} 课</h3>
+        <div class="reading-check-head">
+          <h3>阅读理解 · 第 ${task.readLesson} 课</h3>
+          <button type="button" class="nav-btn small" id="readingCheckToggleBtn">收起题目，看原文</button>
+        </div>
         <div class="reading-check-questions">
           ${COMPREHENSION_QUESTIONS.map(
             (q, i) => `
@@ -464,6 +468,15 @@ export class App {
         </div>`;
       panel.querySelectorAll('textarea[data-question-id]').forEach((input) => {
         input.addEventListener('input', () => this.scheduleComprehensionDraft(task, panel));
+      });
+      // 回原文查细节：收起题目区把高度还给课文，回答内容留在 DOM 里不丢；
+      // 再点展开回到回答框，不靠页面滚动找位置
+      panel.querySelector('#readingCheckToggleBtn')?.addEventListener('click', (event) => {
+        const collapsed = panel.classList.toggle('collapsed');
+        event.currentTarget.textContent = collapsed ? '展开题目，继续回答' : '收起题目，看原文';
+        if (!collapsed) {
+          panel.querySelector('textarea[data-question-id="main"]')?.focus({ preventScroll: true });
+        }
       });
       panel.querySelector('#readingCheckDoneBtn')?.addEventListener('click', () => {
         const answers = COMPREHENSION_QUESTIONS.map((q) => ({

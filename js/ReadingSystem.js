@@ -447,7 +447,7 @@ export class ReadingSystem {
 
       const activeItem = qs(`.unit-item[data-unit-index="${unitIndex}"]`, this.dom.unitList);
       if (activeItem && shouldScrollUnitIntoView) {
-        activeItem.scrollIntoView({ block: 'center', inline: 'nearest' });
+        this.scrollWithinContainer(this.dom.unitList.closest('.unit-list'), activeItem);
       }
     }
 
@@ -860,7 +860,7 @@ export class ReadingSystem {
         addClass(activeLine, 'active');
         addClass(activeLine, 'pulse');
         if (this.shouldScrollLyricIntoView(activeLine)) {
-          activeLine.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          this.scrollWithinContainer(this.dom.lyricsContainer, activeLine, 'smooth');
         }
       }
     }
@@ -872,6 +872,22 @@ export class ReadingSystem {
    * @param {HTMLElement} activeLine - 活跃的歌词行
    * @returns {boolean}
    */
+  /**
+   * 只滚动指定容器，把元素滚到容器中央。
+   * 不能用 scrollIntoView：它会连带滚动所有可滚动祖先（包括整个页面），
+   * 做阅读理解题时点原文点读，页面一跳，底部回答框就被推出视口。
+   */
+  scrollWithinContainer(container, element, behavior = 'auto') {
+    if (!container || !element) return;
+    const containerRect = container.getBoundingClientRect();
+    const elementRect = element.getBoundingClientRect();
+    const top =
+      container.scrollTop +
+      (elementRect.top - containerRect.top) -
+      (container.clientHeight - elementRect.height) / 2;
+    container.scrollTo({ top: Math.max(0, top), behavior });
+  }
+
   shouldScrollLyricIntoView(activeLine) {
     if (!this.dom.lyricsContainer) return true;
 

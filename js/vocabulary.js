@@ -10,6 +10,7 @@ import {
   loadLocalDictionary,
   findSpellingSimilarWords,
   findMeaningOverlapWords,
+  fullMeaningLines,
 } from './dictionary.js';
 import { createSpeakerButton } from './pronunciation.js';
 
@@ -356,6 +357,13 @@ export class VocabularyManager {
       const contextSentence = renderContextSentence(item.context_sentence, item.word);
       const hasContext = Boolean(contextSentence);
       const contextTranslation = String(item.context_translation || '').trim();
+      // 拼写提示列全释义：入库释义可能只有部分义项，用词典完整释义逐行展示
+      const meaningLines = fullMeaningLines(item.meaning, item.full_meaning);
+      const meaningHtml = meaningLines.length
+        ? `<ul class="quiz-meaning-list">${meaningLines
+            .map((line) => `<li>${escapeHTML(line)}</li>`)
+            .join('')}</ul>`
+        : '<p class="quiz-meaning">（无释义）</p>';
       this.quizBody.innerHTML = `
         <div class="quiz-question-card">
           <p class="quiz-type-label">题型二 · 拼写（中 → 英）</p>
@@ -367,9 +375,9 @@ export class VocabularyManager {
               ${contextTranslation ? `
                 <p class="quiz-context-translation" tabindex="0" role="button" aria-label="点击显示中文译文">${escapeHTML(contextTranslation)}</p>
                 <p class="quiz-context-hint">点击中文译文可查看提示</p>
-              ` : `<p class="quiz-meaning">${escapeHTML(item.meaning || '（无释义）')}</p>`}
+              ` : meaningHtml}
             </div>
-          ` : `<p class="quiz-meaning">${escapeHTML(item.meaning || '（无释义）')}</p>`}
+          ` : meaningHtml}
           <div class="quiz-spelling">
             <input id="spellingInput" class="quiz-input" type="text" placeholder="输入英文拼写..." autocomplete="off" spellcheck="false" />
             <button id="spellingSubmitBtn" type="button" class="primary-btn">提交</button>

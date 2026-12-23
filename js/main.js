@@ -7,7 +7,6 @@
 
 import { ReadingSystem } from './ReadingSystem.js';
 import { ThemeManager } from './ui/theme.js';
-import { SupportModal } from './ui/modal.js';
 import { App } from './app.js';
 
 /**
@@ -25,14 +24,6 @@ class NCEPlayer {
       });
       themeManager.init();
 
-      // 初始化打赏弹窗
-      const supportModal = new SupportModal({
-        modal: document.getElementById('supportModal'),
-        openBtn: document.getElementById('supportBtn'),
-        closeBtn: document.getElementById('supportCloseBtn'),
-      });
-      supportModal.init();
-
       // 初始化沉浸学习主应用（内部按需创建阅读系统）
       const app = new App();
       await app.init();
@@ -41,14 +32,13 @@ class NCEPlayer {
       // 暴露到全局作用域，方便调试
       if (window.__DEV__) {
         window.themeManager = themeManager;
-        window.supportModal = supportModal;
         console.log('NCE Player initialized. [DEV MODE]');
-        console.log('Access: window.app, window.themeManager, window.supportModal');
+        console.log('Access: window.app, window.themeManager');
       } else {
         console.log('NCE Player initialized.');
       }
 
-      return { app, themeManager, supportModal };
+      return { app, themeManager };
     } catch (error) {
       console.error('Failed to initialize NCE Player:', error);
       document.body.innerHTML =

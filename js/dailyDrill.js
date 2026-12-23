@@ -6,6 +6,7 @@
  */
 
 import { dataService } from './data.js';
+import { fullMeaningLines } from './dictionary.js';
 import { isTaskComplete } from './sessionTask.js';
 import {
   alsoAcceptedText,
@@ -189,15 +190,20 @@ export class DailyDrillManager {
         (row.status === 'learning' && String(row.word || '').trim())
     );
 
-    const vocabSpelling = spellingWords.map((row) => ({
-      id: `spell-${row.id || row.word}`,
-      category: '生词本拼写',
-      type: 'spelling',
-      prompt: `拼写：${row.meaning || '（根据读音/语境）'} → ${String(row.word).length} 个字母`,
-      answer: String(row.word).trim(),
-      accept: [new RegExp(`^${escapeRegExp(String(row.word).trim())}$`, 'i')],
-      tip: row.context_sentence ? `语境：${row.context_sentence}` : '来自生词本 / 拼写重点。',
-    }));
+    const vocabSpelling = spellingWords.map((row) => {
+      // 列全释义：入库释义可能只有部分义项，用词典完整释义补齐（full_meaning 由数据层附上）
+      const meaningLines = fullMeaningLines(row.meaning, row.full_meaning);
+      return {
+        id: `spell-${row.id || row.word}`,
+        category: '生词本拼写',
+        type: 'spelling',
+        prompt: `拼写：${meaningLines.join('；') || '（根据读音/语境）'} → ${String(row.word).length} 个字母`,
+        meaningLines,
+        answer: String(row.word).trim(),
+        accept: [new RegExp(`^${escapeRegExp(String(row.word).trim())}$`, 'i')],
+        tip: row.context_sentence ? `语境：${row.context_sentence}` : '来自生词本 / 拼写重点。',
+      };
+    });
 
     const synced = this.persistDrillStats();
     const log = this.readDrillLog();
@@ -264,10 +270,20 @@ export class DailyDrillManager {
       this.drillProgress.textContent = `${this.index + 1} / ${total}`;
     }
     const masked = current.type === 'spelling' ? hintMask(current.answer) : '';
+    // 生词拼写：释义逐义项列全，一行一个词性，避免挤成一长串看漏
+    const meaningBlock =
+      Array.isArray(current.meaningLines) && current.meaningLines.length
+        ? `<div class="drill-meaning">
+             <p class="drill-prompt">拼写下面释义对应的英文单词（${String(current.answer).length} 个字母）：</p>
+             <ul class="drill-meaning-list">
+               ${current.meaningLines.map((line) => `<li>${escapeHTML(line)}</li>`).join('')}
+             </ul>
+           </div>`
+        : `<p class="drill-prompt">${escapeHTML(current.prompt)}</p>`;
     this.drillBody.innerHTML = `
       <div class="drill-card">
         <p class="drill-type">${escapeHTML(current.category || '')} · ${TYPE_LABELS[current.type] || '填空'}</p>
-        <p class="drill-prompt">${escapeHTML(current.prompt)}</p>
+        ${meaningBlock}
         ${masked ? `<p class="drill-mask">${escapeHTML(masked)}</p>` : ''}
         <label class="settings-field">
           <span>你的答案</span>

@@ -122,6 +122,36 @@ export async function lookupLocalMeaning(word) {
   return baseEntry?.[1] || '';
 }
 
+/**
+ * 把释义拆成逐义项的行。
+ * 内置词典用字面量 \n 分隔不同词性的义项，AI/手动释义可能用真实换行。
+ * @returns {string[]}
+ */
+export function splitMeaningLines(meaning) {
+  return String(meaning || '')
+    .split(/\\n|\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 拼写题要展示的完整释义行：以词典全义项为准；
+ * 生词本里存的释义（可能只有课文语境义）若词典里没有，补在最前面，避免丢信息。
+ * @returns {string[]}
+ */
+export function fullMeaningLines(storedMeaning, dictionaryMeaning) {
+  const lines = splitMeaningLines(dictionaryMeaning);
+  const storedLines = splitMeaningLines(storedMeaning);
+  if (!lines.length) return storedLines;
+  const joined = lines.join(' ');
+  const extra = storedLines.filter((line) => {
+    // 存的释义常带词性前缀（如 "n. 银行"），去掉前缀再比对是否已被词典覆盖
+    const core = line.replace(/^[a-z]+\.\s*/i, '').trim();
+    return core && !joined.includes(core);
+  });
+  return [...extra, ...lines];
+}
+
 /** 编辑距离（Levenshtein） */
 function levenshtein(a, b) {
   const m = a.length;
