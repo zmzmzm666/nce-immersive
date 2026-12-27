@@ -122,10 +122,13 @@ assert(
       'irr-bought-ticket', 'irr-met-friend', 'q-did-finish',
       'col-arrive-station', 'col-wait-bus', 'col-monday-morning', 'use-speak-well',
       'sp-because', 'sp-tomorrow', 'cap-yesterday-sunday',
+      'sp-received', 'sp-bottle', 'sp-beautiful', 'sp-modern',
+      'be-lives-nigeria', 'be-must-be-house', 'use-said-would', 'col-come-to-england',
+      'use-built-five-months', 'col-letter-from', '3sg-if-comes', 'pf-never-seen-sea',
     ].join(','),
   '已有题号保持稳定'
 );
-assert(BUILTIN_DRILLS.filter((item) => !item.retired).length === 100, '在役题库是 100 题');
+assert(BUILTIN_DRILLS.filter((item) => !item.retired).length === 112, '在役题库是 112 题');
 for (const item of BUILTIN_DRILLS) {
   assert(item.id && item.category && item.type && item.prompt && item.answer && item.tip, `${item.id} 字段齐全`);
   if (item.type === 'spelling') assert(!item.check, `${item.id} 拼写题不加 check`);
@@ -616,6 +619,78 @@ assert(!gradeAnswer(itemById('use-made-cake'), 'My mother has made me a cake yes
 assert(gradeAnswer(itemById('be-is-have'), "She's got a new bag.").exact, "She's got 算对");
 assert(gradeAnswer(itemById('pf-worked-for'), "He's worked here for ten years.").exact, "He's worked 算对");
 assert(!gradeAnswer(itemById('q-did-finish'), 'Did you finished the work yesterday?').correct, 'did 后面不用过去式');
+
+const WEEKLY_DRILL_IDS = [
+  'sp-received', 'sp-bottle', 'sp-beautiful', 'sp-modern',
+  'be-lives-nigeria', 'be-must-be-house', 'use-said-would', 'col-come-to-england',
+  'use-built-five-months', 'col-letter-from', '3sg-if-comes', 'pf-never-seen-sea',
+];
+const WEEKLY_DRILL_WRONG = {
+  'sp-received': ['recive', 'recived', 'receive'],
+  'sp-bottle': 'bottal',
+  'sp-beautiful': 'buitiful',
+  'sp-modern': 'moden',
+  'be-lives-nigeria': ['Her home in Nigeria.', 'Her lives in Nigeria.', 'She live in Nigeria.'],
+  'be-must-be-house': 'It must the only modern house in the district.',
+  'use-said-would': 'She said she will come to England next year.',
+  'col-come-to-england': ['Last summer he came England.', 'Last summer he came to England on last summer.'],
+  'use-built-five-months': ['This house was built last 5 month.', 'This house built five months ago.', 'This house was built last five months.'],
+  'col-letter-from': ['Yesterday I received a letter by a girl.', 'Yesterday I received a letter by girl.'],
+  '3sg-if-comes': ['If she come, and she will get a surprise.', 'If she come, she will get a surprise.', 'If she comes, and she will get a surprise.'],
+  'pf-never-seen-sea': ['She has never saw the sea.', 'She has never saw snow.'],
+};
+
+assert(WEEKLY_DRILL_IDS.length === 12, '本周新增 12 题');
+for (const id of WEEKLY_DRILL_IDS) {
+  const item = itemById(id);
+  assert(item && item.retired !== true, `${id} 是在役新题`);
+  const texts = [item.answer, ...(item.answers || [])];
+  for (const text of texts) {
+    if (item.type === 'spelling') {
+      assert(!item.check, `${id} 拼写题不加 check`);
+    } else {
+      assert(checkPatternsHit(item, text), `${id} 的 check 接受：${text}`);
+    }
+    const graded = gradeAnswer(item, text);
+    assert(graded.correct, `${id} 的答案算对：${text}`);
+  }
+  const wrongs = [].concat(WEEKLY_DRILL_WRONG[id] || []);
+  assert(wrongs.length > 0, `${id} 有代表错答`);
+  for (const wrong of wrongs) {
+    assert(!gradeAnswer(item, wrong).correct, `${id} 的错答不算对：${wrong}`);
+    if (item.check) assert(!checkPatternsHit(item, wrong), `${id} 的 check 拒绝错答：${wrong}`);
+  }
+}
+assert(!gradeAnswer(itemById('sp-received'), 'recived').correct, '过去式拼写 recived 不算对');
+assert(!gradeAnswer(itemById('sp-bottle'), 'bottal').correct, 'bottal 不算对');
+assert(!gradeAnswer(itemById('be-lives-nigeria'), 'Her lives in Nigeria.').correct, 'Her lives 不算对');
+assert(!gradeAnswer(itemById('use-said-would'), 'She said she will come to England next year.').correct, 'said 后面不用 will');
+assert(!gradeAnswer(itemById('3sg-if-comes'), 'If she comes, and she will get a surprise.').correct, '条件句中间的 and 不算对');
+assert(!gradeAnswer(itemById('pf-never-seen-sea'), 'She has never saw the sea.').correct, 'has 后面不用 saw');
+assert(itemById('irr-see-pp').prompt.includes('I have never'), '原有 see 填空题还在');
+assert(itemById('sp-receive').answer === 'receive', '原有 receive 原形拼写题还在');
+
+const weeklyMastered = {};
+for (const item of BUILTIN_DRILLS) {
+  if (!WEEKLY_DRILL_IDS.includes(item.id)) {
+    weeklyMastered[item.id] = { attempts: 3, wrong: 0, streak: 3, lastSeen: today, lastWrong: null };
+  }
+}
+let weeklyHits = 0;
+for (let run = 0; run < 40; run += 1) {
+  const { queue } = buildAdaptiveQueue({
+    bank: BUILTIN_DRILLS,
+    stats: weeklyMastered,
+    attempts: [],
+    today,
+    target: 12,
+    vocabSlots: 0,
+    rng: mulberry32(12000 + run),
+  });
+  weeklyHits += queue.filter((item) => WEEKLY_DRILL_IDS.includes(item.id)).length;
+  assert(queue.every((item) => item.retired !== true), '抽到的仍是在役题');
+}
+assert(weeklyHits > 0, '旧题都掌握后，本周新题能被弱项训练抽到');
 
 if (failed) {
   console.error(`\n${failed} 项失败`);
